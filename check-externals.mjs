@@ -13,11 +13,15 @@
  *        包目录在包解析路径中可找到且声明了 dsh.client（platform "web" +
  *        exports["./client"]）。
  *   R3 · 无法定位安装 —— 包解析路径全空时报「无法定位 DSH 安装」，不误报漂移。
+ *   R4 · 本包打包内依赖 —— 本包（package.json name === "dsh-v-explorer"）的
+ *        bundle 里 three 必须**内联**（不能出现裸 require("three")），且产物带
+ *        three 的运行期标记（`isWebGLRenderer`）——DSH 升级/构建改动若把 three
+ *        推回 external 或悄悄剔除，这里会响；fixture 用其它包名跑不受影响。
  *
  * 用法：node check-externals.mjs [待检文件=lib/client.js] [package.json 路径]
  *       （第二参数供 fixture 验证使用；默认取本包根的 package.json）
  *
- * 退出码：0 通过；1 漂移失败（R1/R2）；2 环境不可用（文件缺失 / R3）。
+ * 退出码：0 通过；1 漂移失败（R1/R2/R4）；2 环境不可用（文件缺失 / R3）。
  *
  * seed 允许表再推导方法（DSH 升级后务必刷新）：在
  *   C:\Users\<user>\AppData\Roaming\npm\node_modules\@deepseek-ai\dsh\
@@ -34,6 +38,12 @@ import { fileURLToPath } from "node:url";
 const PKG_ROOT = resolve(dirname(fileURLToPath(import.meta.url)));
 const TARGET_FILE = process.argv[2] ?? join(PKG_ROOT, "lib", "client.js");
 const PKG_JSON = process.argv[3] ?? join(PKG_ROOT, "package.json");
+
+/** 本包名（R4 只对本包产物生效）。 */
+const OWN_PACKAGE = "dsh-v-explorer";
+
+/** 必须打包内联的依赖：裸 require 出现即漂移；marker 缺失说明产物没带上它。 */
+const BUNDLED_ONLY = [{ name: "three", marker: "isWebGLRenderer" }];
 
 /** 平台 seed word 允许表（0.2.1-rc.5；来源与再推导方法见文件头注释）。 */
 const SEED_WORDS = new Set([
@@ -189,6 +199,23 @@ for (const name of needResolution) {
       errors,
       missed("inject", name, "声明指向的包在包解析路径中不存在（悬空声明——运行时会被启动图静默跳过）")
     );
+  }
+}
+
+// ── R4：本包打包内依赖（three 必须内联） ──────────────────────────────────
+if (pkg?.name === OWN_PACKAGE) {
+  for (const { name, marker } of BUNDLED_ONLY) {
+    const specifier = `${name}(?:/[^"']*)?`;
+    if (new RegExp(`require\\(\\s*["']${specifier}["']\\s*\\)`).test(code)) {
+      fail(
+        errors,
+        missed("require", name, "必须打包进 bundle（build.mjs external 漂移会把裸 require 留在产物里）")
+      );
+      continue;
+    }
+    if (!code.includes(marker)) {
+      fail(errors, missed("bundle", name, `产物缺少 three 运行期标记 "${marker}"——依赖被剔除或构建产物不完整`));
+    }
   }
 }
 

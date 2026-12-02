@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-DeepSeek Harness Web 的**官方右侧栏扩展插件**：以 extension 接管官方 files 页型提供增强文件树，新增书签页型与行区间引用摘录。纯增量——卸载/降级即恢复官方树。**最低 DSH 版本：0.2.1-rc.5**。
+DeepSeek Harness Web 的**官方右侧栏扩展插件**：以 extension 接管官方 files 页型提供增强文件树，新增书签页型、行区间引用摘录、3D 模型预览渲染器与会话内模型快捷入口。纯增量——卸载/降级即恢复官方树。**最低 DSH 版本：0.2.1-rc.5**。
 
 ## 功能
 
@@ -12,6 +12,8 @@ DeepSeek Harness Web 的**官方右侧栏扩展插件**：以 extension 接管�
 - **首次进入自动展开 + 让位持久化**：对**无持久化痕迹**的会话（新会话，或从未开过侧栏的旧会话）**播种一次**——展开官方右侧栏并常开 files + bookmarks 两页（最常用页型随展开就位，files 保持前台）；此后该会话的收起/展开/关页/布局/刷新还原完全交给官方 0.2.1 的每会话持久化，插件不再触碰。播种对挂载时序健壮（低频轮询 + 失败补齐，仅存续期运行）。**行为差异（规格化意图，非缺陷）**：手动收起后刷新/切回**不会**再被插件重开（0.1.5 时代会重开）；**默认宽度**落定契约最小 300px（官方首开播种视口 45% 过宽，经官方同路写入口预置，会话内拖拽宽度照常被尊重）
 - **「引用」摘录**：`引用<路径>#起-止` 语法把文件区间索引进提示词；`agent/pre-step` 捕获即定格，失败只降级不失败整轮；会话框选发送，composer chip 条实时管理（经官方 input facade 读写草稿）
 - **预览渲染器**：Markdown Reader Pro 主题与 JSON 美化，供官方预览渲染
+- **3D 模型预览渲染器**：`.glb` `.gltf` `.obj` `.stl` `.ply` 在文件栏/书签点击即以交互 3D 视图打开（three.js，`loading:'renderer'` 自管加载）；轨道交互（旋转/缩放/平移）+ 预览工具栏（重置视角 / 自动环绕 / 线框 / 网格地面）；打开即有相机绕模型慢速环绕（60 秒/圈，时间基与刷新率无关，拖动时暂停、松手继续，工具栏可随时关闭）；分窗读取带进度、tab 关闭即取消，默认 200MB 上限可在超限提示里一键提高（本机 localStorage）；`.gltf` 外部 `.bin`/贴图按相对路径经 Host 解析并声明为资源依赖，缺贴图降级为灰模并注明，缺缓冲进统一错误态；DRACO / meshopt / KTX2 压缩模型给明确不支持提示；`glb/stl/ply` 不提供纯文本回退，`gltf/obj` 可经「查看方式」切回官方文本渲染器；tab 关闭即释放 renderer/geometry/material/texture
+- **会话内模型快捷入口**：本轮出现模型文件时，Turn 尾部自动多一条模型条（模型图标 + 文件名 + 「3D 预览」，最多 8 条，超出折叠为「+N」）；官方交付卡片上的模型文件多一个「3D 预览」动作；点击统一经官方 `sidebarRight.openResource` 直达 3D 预览页。模型来源 = 本轮 write/edit 产出 + `present` 交付 + closing 消息里写出的模型路径（防御性读取，路径存在性由预览页错误态承接）；非模型文件零注入；`sidebarRight` face 缺失或打开抛错时回退复制文件路径 + 轻量提示
 
 ## 安装
 
@@ -43,8 +45,33 @@ pnpm check        # 语法检查 + externals 漂移检查（check-externals.mjs�
 |---|---|
 | 宿主 `lib/index.js` | `/api/dsh-v-explorer/*` 保留路由（open / open-browser / snapshot / bookmarks / events）+ `agent/pre-step` 摘录捕获；路径安全：词法 + realpath 双重包含校验，越界一律 403 |
 | 客户端 `src/` | 官方侧栏 tab 接管（files / bookmarks）+ 变更流枢纽 + 引用摘录 + 预览渲染器；按职责拆分为独立模块 |
-| `check-externals.mjs` | 构建期 externals 漂移检查：bundle 的全部裸 require 必须命中平台模块表（seed word 或已声明），`dsh.client` 声明不得悬空 |
+| 3D 预览 `src/model-*.mjs`·`model-preview.jsx` | three.js 集成层（视口/灯光/网格/自适应取景/解析分派/外部依赖/卸载 dispose）+ 纯逻辑（扩展名、上限决策、地址与相对路径安全、GLB 压缩探测）+ tab 级视图态总线（渲染器体 ↔ 工具栏）；three 打包进 bundle（**非** external，`check-externals` R4 守护） |
+| 会话内入口 `src/model-preview-chat.*` | `conversation.chat.turnTail` 模型条 + `deliverables.file.actions` 卡片动作；纯逻辑（交付坐标反查/路径归一化去重/上限折叠/正文路径提取）与渲染分离，node 可测 |
+| `check-externals.mjs` | 构建期 externals 漂移检查：bundle 的全部裸 require 必须命中平台模块表（seed word 或已声明），`dsh.client` 声明不得悬空；R4 额外要求本包把 three 内联并带运行期标记 |
 | `build.mjs` | esbuild 打包成 factory 形式；react 等 seed 依赖 external |
+
+## 3D 预览
+
+- 格式：`.glb` `.gltf` `.obj` `.stl` `.ply`；`glb`/`stl`/`ply` 声明为二进制后缀（无纯文本回退），`gltf`/`obj` 可在「查看方式」里切回官方文本渲染器
+- 字节通道：官方 `workspaceFiles` Remote 的 `stat` + **分窗 `readBytes`**（默认 2MiB/窗；宿主单窗上限更小时按错误详情自动缩窗重试），带进度与取消；revision 递增（重载/文件变更）自动重来
+- 上限：默认 200MB，超限错误条可一键提到 500MB / 1GB；偏好存本机 localStorage（`dsh-v-explorer:model-size-limit`）
+- `.gltf` 外部依赖：相对 `.bin`/贴图经 `readBytes(baseFile)` 读取并 `addResource` 声明（热重载联动）；贴图缺失用 1x1 中性灰占位并列出缺失名，`.bin` 缺失进统一错误态
+- 压缩模型：DRACO / meshopt / KTX2 给「当前版本不支持」的明确提示（不引入 wasm 解码器）
+- 预览动效：打开即自动环绕（相机绕模型中心 60 秒/圈，时间基与刷新率无关）；工具栏「自动环绕」可随时停止/恢复，拖动时自动暂停、松手继续；切走再切回保持该开关，重载后回默认（开启）
+- 内存：tab 关闭/切换渲染器即取消加载并 dispose renderer / scene / geometry / material / texture，重开走完整加载流水线
+
+手动验收清单（解析、上限决策、缺依赖、DRACO 已由 `tests/model-*-smoke.mjs` 覆盖；下列需人眼在真机确认）：
+
+1. 文件树点 `tests/fixtures/models/cube.glb` → 3D 视图 + 网格地面；拖拽旋转 / 滚轮缩放 / 平移正常
+2. 依次打开 `cube.gltf`、`cube.obj`、`cube.stl`、`cube.ply`、`toy.gltf`（贴图可见）
+3. `missing-texture.gltf` → 灰模 + 底部缺失 `textures/nope.png`；`draco.gltf` → DRACO 不支持提示；`corrupt.obj` → 统一错误态
+4. 工具栏：重置视角 / 自动环绕 / 线框 / 网格开关；自动环绕开启时相机匀速慢速环绕、拖拽暂停、松手继续；切走再切回状态保留，重载后回默认（线框关、网格开、环绕开）
+5. `node tests/make-model-fixtures.mjs --large .dsh-v-explorer/model-fixtures` 生成大样本：80MB 看进度并可随 tab 关闭取消；350MB 触发超限提示，把上限提到 500MB 后正常打开
+6. 同一模型开关 tab 十次，任务管理器/性能面板观察内存不回涨；宿主深浅色切换时视口背景与工具栏配色跟随
+7. 让一轮对话产出模型（`write` 写一个小 `.obj`/`.gltf`，或 `present tests/fixtures/models/cube.glb`）→ Turn 尾部出现模型条；点「3D 预览」右栏直接是 3D 视图
+8. 同一轮 `present` 一个 `.md` 和一个 `.glb` → glb 卡片动作区有「3D 预览」，md 卡片没有
+9. 一轮产出 10 个模型 → 模型条列前 8 个并显示「+2」折叠提示
+10. 只产出代码/文档的轮 → 模型条不出现（零注入）；临时屏蔽 `sidebarRight` face 或让其 `openResource` 抛错时点「3D 预览」→ 复制文件路径 + 轻量提示；深浅色切换模型条与动作配色跟随
 
 ## 安全
 
@@ -68,6 +95,10 @@ node tests/auto-open-smoke.mjs       # 侧栏自动展开冒烟
 node tests/workspace-path-smoke.mjs  # 会话资源地址/路径工具冒烟
 node tests/renderer-logic-smoke.mjs  # 预览渲染器逻辑冒烟
 node tests/css-transform-smoke.mjs   # 主题作用域变换冒烟
+node tests/model-preview-smoke.mjs   # 3D 预览纯逻辑（常量/地址/路径安全/上限/分窗读取/GLB 压缩/视图态）
+node tests/model-preview-chat-smoke.mjs # 会话内模型入口纯逻辑（守卫/过滤/归一化去重/上限折叠/坐标反查/深链降级）
+node tests/model-parse-smoke.mjs     # 3D 解析冒烟（glb/gltf+bin/obj/stl/ply/DRACO/损坏/空场景）
+node tests/client-apply-smoke.mjs    # 打包 bundle 的装配路径冒烟（渲染器/槽位/工具栏/降级）
 node tests/host-smoke.cjs            # 宿主端路由 + 摘录捕获 + SSE 冒烟
 node tests/bookmarks-smoke.mjs       # 书签存储/API/SSE 冒烟
 node tests/ref-shared-smoke.mjs      # 引用语法解析/切片冒烟
@@ -76,4 +107,4 @@ node tests/verify-install.cjs        # 安装发现校验（需 profile 已装�
 
 ## License
 
-MIT
+MIT。client bundle 打包的第三方代码（three.js，MIT）版权与许可见 [THIRD-PARTY.md](THIRD-PARTY.md)。

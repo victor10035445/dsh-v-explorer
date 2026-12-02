@@ -1,0 +1,193 @@
+/**
+ * client 装配路径冒烟：在 node 里用桩 ctx 执行打包后的 lib/client.js 工厂，
+ * 验证注册面（task 2.3「补 client 注册路径冒烟断言」）：
+ *  1. apply 不抛错，三个文档渲染器按顺序注册（markdown / json / model3d）
+ *  2. model3d definition 形状正确（extension 优先级、loading:'renderer'、二进制后缀子集、title 函数）
+ *  3. 渲染器体与工具栏挂到正确的键控槽（key = 渲染器 id；工具栏只有 model3d）
+ *  4. 会话内模型快捷入口（turnTail 模型条 / deliverables.file.actions 动作）的
+ *     注册分支：id / order / locale 与组件就位（two-model-preview-in-chat）
+ *  5. locale 字典注册 zh/en 且含 mp.* 键；右栏默认宽度预置 300
+ *  6. documentPreviews 缺席时静默降级：不注册渲染器与会话内入口，但其它槽位照常注册
+ * 运行：node tests/client-apply-smoke.mjs（需先 pnpm build）
+ */
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "..");
+const bundlePath = join(root, "lib", "client.js");
+
+const assert = (cond, message) => {
+  if (!cond) throw new Error("FAIL: " + message);
+};
+const eq = (actual, expected, message) =>
+  assert(actual === expected, message + `（actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}）`);
+
+/* ---- 载入 bundle factory（模拟 client-modules 的 __ModuleLoader__） ---- */
+const code = readFileSync(bundlePath, "utf8");
+let factory = null;
+const previousWindow = globalThis.window;
+globalThis.window = { __ModuleLoader__: { load: (module) => { factory = module.factory; } } };
+try {
+  vm.runInThisContext(code, { filename: bundlePath });
+} finally {
+  if (previousWindow === undefined) delete globalThis.window;
+  else globalThis.window = previousWindow;
+}
+assert(typeof factory === "function", "bundle 注册了 factory");
+
+/** 最小 react 桩：apply 期不渲染组件，只需要模块可解析。 */
+const reactStub = {
+  createElement: () => null,
+  Fragment: Symbol("Fragment"),
+  useState: (value) => [typeof value === "function" ? value() : value, () => {}],
+  useEffect: () => {},
+  useLayoutEffect: () => {},
+  useMemo: (compute) => compute(),
+  useCallback: (fn) => fn,
+  useRef: (value) => ({ current: value }),
+  useSyncExternalStore: () => undefined
+};
+const jsxStub = { jsx: () => null, jsxs: () => null, Fragment: reactStub.Fragment };
+const moduleExports = factory((specifier) => {
+  if (specifier === "react") return reactStub;
+  if (specifier === "react/jsx-runtime") return jsxStub;
+  throw new Error(`unexpected require("${specifier}") in lib/client.js`);
+});
+assert(typeof moduleExports.apply === "function", "bundle 导出 apply");
+for (const service of ["documentPreviews", "slots", "locale", "sidebarRightTabs", "sidebarRight", "remote", "remote.workspaceFiles"]) {
+  assert(moduleExports.inject.includes(service), `inject 声明包含 ${service}`);
+}
+
+/* ---- 桩 ctx ---- */
+function makeCtx({ withPreviews = true } = {}) {
+  const record = {
+    definitions: [],
+    slotRegistrations: [],
+    slotInjects: [],
+    dictionaries: new Map(),
+    rightbar: null,
+    disposers: []
+  };
+  const ctx = {
+    effect(fn) {
+      const dispose = fn();
+      if (typeof dispose === "function") record.disposers.push(dispose);
+      return () => {};
+    },
+    locale: {
+      register(namespace, dictionaries) {
+        record.dictionaries.set(namespace, dictionaries);
+        return () => {};
+      },
+      bind() {
+        return (key) => key;
+      }
+    },
+    slots: {
+      inject(name, inject) {
+        record.slotInjects.push(name);
+        const dispose = inject();
+        if (typeof dispose === "function") record.disposers.push(dispose);
+        return () => {};
+      },
+      register(entry, component) {
+        record.slotRegistrations.push({ entry, component });
+        return () => {};
+      }
+    },
+    sidebarRightTabs: { register: (definition) => { record.slotRegistrations.push({ entry: { name: "sidebarRightTabs", key: definition.id }, definition }); return () => {}; } },
+    sidebarRight: {},
+    layout: { panels: { setRightbar: (px) => { record.rightbar = px; } } },
+    sessions: {},
+    remote: { workspaceFiles: { list: () => [], stat: () => {}, readBytes: () => {}, read: () => {} } }
+  };
+  if (withPreviews) ctx.documentPreviews = { register: (definition) => { record.definitions.push(definition); return () => {}; } };
+  return { ctx, record };
+}
+
+function run(ctx) {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    moduleExports.apply(ctx);
+  } finally {
+    console.warn = warn;
+  }
+}
+
+/* ---- 1. 正常装配 ---- */
+{
+  const { ctx, record } = makeCtx();
+  run(ctx);
+
+  eq(record.definitions.map((definition) => definition.id).join(","), "dsh-v-explorer/markdown,dsh-v-explorer/json,dsh-v-explorer/model3d", "三个渲染器按序注册");
+
+  const model = record.definitions.find((definition) => definition.id === "dsh-v-explorer/model3d");
+  assert(model !== undefined, "model3d definition 已注册");
+  eq(model.loading, "renderer", "model3d loading=renderer");
+  eq(model.priority, "extension", "model3d extension 优先");
+  eq(model.extensions.join(","), "glb,gltf,obj,stl,ply", "model3d extensions");
+  eq(model.binaryExtensions.join(","), "glb,stl,ply", "model3d binaryExtensions");
+  assert(model.binaryExtensions.every((extension) => model.extensions.includes(extension)), "二进制后缀是扩展名子集");
+  eq(model.title(), "mp.title", "model3d title 为 locale 函数（apply 期不崩溃）");
+
+  const bodies = record.slotRegistrations.filter((registration) => registration.entry.name === "sidebar.right.tab.document");
+  eq(bodies.map((registration) => registration.entry.key).join(","), "dsh-v-explorer/markdown,dsh-v-explorer/json,dsh-v-explorer/model3d", "三个渲染器体挂键控文档槽");
+  for (const body of bodies) {
+    eq(body.entry.locale, "dsh-v-explorer", "渲染器体登记 locale 命名空间");
+    assert(typeof body.component === "function", "渲染器体是组件");
+  }
+
+  const actions = record.slotRegistrations.filter((registration) => registration.entry.name === "sidebar.right.tab.document.action");
+  eq(actions.length, 1, "工具栏槽只登记一次");
+  eq(actions[0].entry.key, "dsh-v-explorer/model3d", "工具栏 key = 渲染器 id");
+  eq(actions[0].entry.locale, "dsh-v-explorer", "工具栏登记 locale 命名空间");
+
+  /* 会话内模型快捷入口（two-model-preview-in-chat） */
+  const tails = record.slotRegistrations.filter((registration) => registration.entry.name === "conversation.chat.turnTail");
+  eq(tails.length, 1, "turnTail 模型条登记一次");
+  eq(tails[0].entry.id, "dsh-v-explorer-model-preview", "turnTail 条目 id");
+  eq(tails[0].entry.order, 10, "turnTail 条目排在官方交付卡片（0）之后");
+  eq(tails[0].entry.locale, "dsh-v-explorer", "turnTail 条目登记 locale 命名空间");
+  assert(typeof tails[0].component === "function", "turnTail 组件是函数");
+  assert(record.slotInjects.includes("conversation.chat.turnTail"), "turnTail 经 inject 声明");
+
+  const fileActions = record.slotRegistrations.filter((registration) => registration.entry.name === "deliverables.file.actions");
+  eq(fileActions.length, 1, "交付卡片动作登记一次");
+  eq(fileActions[0].entry.id, "dsh-v-explorer-model-preview", "卡片动作条目 id");
+  eq(fileActions[0].entry.locale, "dsh-v-explorer", "卡片动作登记 locale 命名空间");
+  assert(typeof fileActions[0].component === "function", "卡片动作组件是函数");
+  assert(record.slotInjects.includes("deliverables.file.actions"), "卡片动作经 inject 声明");
+
+  eq(record.rightbar, 300, "右栏默认宽度预置 300");
+  const dictionaries = record.dictionaries.get("dsh-v-explorer");
+  assert(dictionaries !== undefined, "locale 字典已注册");
+  assert(typeof dictionaries.zh["mp.title"] === "string" && dictionaries.zh["mp.title"] !== "", "zh 含 mp.title");
+  assert(typeof dictionaries.en["mp.title"] === "string" && dictionaries.en["mp.title"] !== "", "en 含 mp.title");
+  eq(Object.keys(dictionaries.zh).sort().join(","), Object.keys(dictionaries.en).sort().join(","), "zh/en 键集合一致");
+
+  for (const dispose of record.disposers) {
+    try {
+      dispose();
+    } catch {
+      /* 桩资源释放失败不影响断言 */
+    }
+  }
+}
+
+/* ---- 2. documentPreviews 缺席：静默降级 ---- */
+{
+  const { ctx, record } = makeCtx({ withPreviews: false });
+  run(ctx);
+  eq(record.definitions.length, 0, "无 documentPreviews 时不注册渲染器");
+  eq(record.slotRegistrations.filter((registration) => registration.entry.name === "sidebar.right.tab.document").length, 0, "无 documentPreviews 时文档体不注册");
+  eq(record.slotRegistrations.filter((registration) => registration.entry.name === "conversation.chat.turnTail").length, 0, "3D 未就位时不注册 turnTail 模型条");
+  eq(record.slotRegistrations.filter((registration) => registration.entry.name === "deliverables.file.actions").length, 0, "3D 未就位时不注册交付卡片动作");
+  assert(record.slotRegistrations.some((registration) => registration.entry.name === "conversation.input.dock"), "其余槽位照常注册（chip 条）");
+  assert(record.slotInjects.includes("shell.overlay"), "其余槽位照常注册（overlay）");
+}
+
+console.log("\nALL CLIENT-APPLY SMOKE TESTS PASSED");

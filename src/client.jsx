@@ -24,6 +24,9 @@
  *  - 引用体系（保留项）：composer chip 条（conversation.input.dock）点击改走
  *    官方 openResource（降级复制）；会话窗口框选→引用；宿主 /snapshot 快照
  *    与 pre-step 摘录不变
+ *  - 会话内模型快捷入口（two-model-preview-in-chat）：conversation.chat.turnTail
+ *    注入本轮模型条、deliverables.file.actions 注入交付卡片「3D 预览」；点击统一
+ *    走 fileAddressFor + sidebarRight.openResource，face 缺失回退复制路径
  *  - 跨窗口 UI（toast/框选菜单）挂 shell.overlay 的零尺寸条目——旧 dock 与
  *    预览浮窗整体退役（specs/composer-integration 与 6.x 退役任务）
  *
@@ -46,6 +49,10 @@ import { filesTabDefinition, FilesTabBody, FILES_TAB_ID, GuideFolderGlyph, hookB
 import { bookmarksTabDefinition, BookmarksTabBody, BOOKMARKS_TAB_ID, GuideBookmarkGlyph } from "./bookmarks-tab.jsx";
 import { readerMarkdownDefinition, ReaderMarkdownBody, READER_MARKDOWN_ID } from "./reader-markdown.jsx";
 import { readerJsonDefinition, ReaderJsonBody, READER_JSON_ID } from "./reader-json.jsx";
+import { ModelPreviewBody, ModelPreviewAction } from "./model-preview.jsx";
+import { MODEL_PREVIEW_ID, modelPreviewDefinition } from "./model-preview-shared.mjs";
+import { ModelPreviewFileAction, ModelPreviewTurnTail } from "./model-preview-chat.jsx";
+import { inChatModelEntriesDecision } from "./model-preview-chat.mjs";
 // 构建期由 build.mjs 从 src/markdown-reader-pro.css 变换注入（字符串）。
 import PREVIEW_CSS from "virtual:dve-reader-css";
 
@@ -143,6 +150,48 @@ const CSS = `
 /* ── JSON 渲染器 ── */
 .dve-json{margin:0;padding:18px 22px;font:400 12px/1.6 var(--ds-font-family-code,var(--dsw-font-family,monospace));color:var(--text-primary);white-space:pre;tab-size:2}
 .dve-jsonWrap{white-space:pre-wrap;overflow-wrap:break-word}
+/* ── 3D 模型预览（背景/边框/文字全部走宿主别名令牌，深浅色自动切换） ── */
+.dve-mp{position:relative;height:100%;min-height:0;display:flex;flex-direction:column;white-space:normal;font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);background:var(--dsw-alias-bg-base,#0d1117);color:var(--dsw-alias-label-primary)}
+.dve-mpStage{position:relative;flex:1;min-height:0;overflow:hidden;user-select:none;touch-action:none}
+.dve-mpStage canvas{display:block;width:100%;height:100%}
+.dve-mpOverlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:color-mix(in srgb,var(--dsw-alias-bg-base,#0d1117) 86%,transparent);color:var(--dsw-alias-label-primary);overflow:auto}
+.dve-mpOverlay--error{align-items:flex-start;justify-content:center;text-align:left}
+.dve-mpSpinner{width:22px;height:22px;border-radius:999px;border:2px solid var(--dsw-alias-border-l2);border-top-color:var(--dsw-alias-brand-primary);animation:dveMpSpin .9s linear infinite}
+@keyframes dveMpSpin{to{transform:rotate(360deg)}}
+.dve-mpStatus{font-size:12.5px;color:var(--dsw-alias-label-primary)}
+.dve-mpMeta{font-size:11.5px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.dve-mpBar{width:min(320px,72%);height:4px;border-radius:999px;background:var(--dsw-alias-border-l2);overflow:hidden}
+.dve-mpBarFill{height:100%;background:var(--dsw-alias-brand-primary);transition:width .12s linear}
+.dve-mpBar--indeterminate .dve-mpBarFill{width:36%;animation:dveMpPulse 1.1s ease-in-out infinite}
+@keyframes dveMpPulse{0%{transform:translateX(-110%)}100%{transform:translateX(310%)}}
+.dve-mpErrTitle{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}
+.dve-mpErrBody{max-width:560px;font-size:12.5px;line-height:1.65;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.dve-mpErrHint{max-width:560px;font-size:11.5px;line-height:1.6;color:var(--dsw-alias-label-tertiary)}
+.dve-mpErrActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.dve-mpBtn{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-button-tool-bar-fill,transparent);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;padding:4px 10px;cursor:pointer}
+.dve-mpBtn:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}
+.dve-mpNotice{flex:none;padding:5px 12px;border-top:1px solid var(--dsw-alias-border-l1);font-size:11.5px;color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-label-tertiary));overflow-wrap:anywhere}
+.dve-mpTools{display:inline-flex;align-items:center;gap:2px;flex:none}
+.dve-mpTool{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex:none;padding:0;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.dve-mpTool:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dve-mpTool[aria-pressed="true"]{color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-interactive-bg-hover)}
+.dve-mpTool:disabled{opacity:.4;cursor:default;background:transparent}
+/* ── 会话内模型快捷入口（two-model-preview-in-chat）：turnTail 模型条 + 交付卡片动作。
+      全部走宿主别名令牌（卡片填充/描边/文字/交互态），深浅色自动跟随 ── */
+.dve-mpTail{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,10px);background:var(--dsw-alias-card-fill,transparent);font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif)}
+.dve-mpTailHead{display:flex;align-items:center;gap:6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.dve-mpTailList{display:flex;flex-direction:column;gap:1px;margin:0;padding:0;list-style:none}
+.dve-mpTailRow{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 4px;border-radius:var(--dsw-radius-sm,6px)}
+.dve-mpTailGlyph{display:inline-flex;flex:none;width:15px;height:15px;color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary))}
+.dve-mpTailGlyph svg{display:block;width:15px;height:15px}
+.dve-mpTailName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.dve-mpTailMore{padding-left:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.dve-mpTailBtn,.dve-mpAction{box-sizing:border-box;display:inline-flex;align-items:center;gap:4px;flex:none;height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l4,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-sm,6px);background:none;color:var(--dsw-alias-label-primary);font:inherit;font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer}
+.dve-mpTailBtn:focus-visible,.dve-mpAction:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.dve-mpAction{margin-left:4px;pointer-events:auto}
+.dve-mpActionGlyph{display:inline-flex;flex:none;width:13px;height:13px;color:currentColor}
+.dve-mpActionGlyph svg{display:block;width:13px;height:13px}
+@media (hover:hover){.dve-mpTailRow:hover{background:var(--dsw-alias-interactive-bg-hover)}.dve-mpTailBtn:hover,.dve-mpAction:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 `;
 
 /** 两张样式表：主题（作用域化 Reader Pro）+ explorer（页型体/菜单/chips）。 */
@@ -205,21 +254,68 @@ export function apply(ctx) {
     console.warn("[dsh-v-explorer] official sidebar faces unavailable, skipping:", missing.join(", "));
   }
 
-  /* 文档渲染器：Reader Pro markdown + JSON 美化（extension 胜默认）。
+  /* 文档渲染器：Reader Pro markdown + JSON 美化 + 3D 模型（extension 胜默认）。
      官方契约（DocumentPreviewDefinition）：title 是 () => string 的 locale
-     函数——工具栏渲染时才求值；传字符串会在 selected.title() 处崩溃。 */
+     函数——工具栏渲染时才求值；传字符串会在 selected.title() 处崩溃。
+     `model3dReady` 记录 3D 定义与体/工具栏是否全部挂上：会话内快捷入口只在
+     3D 真正可用时注册（前置未就位 → 整体不注册，杜绝半失效入口）。 */
+  let model3dReady = false;
   if (previews) {
     try {
       previews.register(readerMarkdownDefinition(() => t("rd.markdown")));
       previews.register(readerJsonDefinition(() => t("rd.json")));
+      /* 3D：loading:'renderer' 自管加载；二进制后缀（glb/stl/ply）声明后无纯文本
+         回退，gltf/obj 保留官方文本渲染器作为下拉备选（spec model-preview-renderer）。 */
+      previews.register(modelPreviewDefinition(() => t("mp.title")));
       ctx.slots.inject("sidebar.right.tab.document", () =>
         ctx.slots.register({ name: "sidebar.right.tab.document", key: READER_MARKDOWN_ID, locale: NS }, ReaderMarkdownBody)
       );
       ctx.slots.inject("sidebar.right.tab.document", () =>
         ctx.slots.register({ name: "sidebar.right.tab.document", key: READER_JSON_ID, locale: NS }, ReaderJsonBody)
       );
+      ctx.slots.inject("sidebar.right.tab.document", () =>
+        ctx.slots.register({ name: "sidebar.right.tab.document", key: MODEL_PREVIEW_ID, locale: NS }, ModelPreviewBody)
+      );
+      /* 渲染器专属工具栏控件（重置视角 / 线框 / 网格地面），与体共享 tab 级视图态。 */
+      ctx.slots.inject("sidebar.right.tab.document.action", () =>
+        ctx.slots.register({ name: "sidebar.right.tab.document.action", key: MODEL_PREVIEW_ID, locale: NS }, ModelPreviewAction)
+      );
+      model3dReady = true;
     } catch (error) {
       console.warn("[dsh-v-explorer] document renderer registration skipped:", error);
+    }
+  }
+
+  /* 会话内模型快捷入口（two-model-preview-in-chat）：Turn 尾部模型条 + 交付卡片
+     「3D 预览」动作。两处都只消费既有 surface（list 槽 + openResource）；
+     注册决策 = 3D 渲染器就位 + 共享扩展名常量可用（model-preview-chat.mjs，node 可测）。 */
+  const inChatEntries = inChatModelEntriesDecision({ rendererReady: model3dReady });
+  if (!inChatEntries.enabled) {
+    console.warn(
+      "[dsh-v-explorer] in-chat model entries skipped:",
+      inChatEntries.reason === "renderer" ? "3D document renderer unavailable" : "model extension constants unavailable"
+    );
+  } else {
+    try {
+      ctx.slots.inject("conversation.chat.turnTail", () =>
+        ctx.slots.register(
+          {
+            name: "conversation.chat.turnTail",
+            id: "dsh-v-explorer-model-preview",
+            order: 10,
+            locale: NS
+          },
+          ModelPreviewTurnTail
+        )
+      );
+      ctx.slots.inject("deliverables.file.actions", () =>
+        ctx.slots.register(
+          { name: "deliverables.file.actions", id: "dsh-v-explorer-model-preview", locale: NS },
+          ModelPreviewFileAction
+        )
+      );
+    } catch (error) {
+      console.warn("[dsh-v-explorer] in-chat model entries registration skipped:", error);
     }
   }
 

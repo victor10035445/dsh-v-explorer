@@ -1,0 +1,9 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "dsh-v-explorer fixture"
+  },
+  "scenes": [
+    {}
+  ]
+}

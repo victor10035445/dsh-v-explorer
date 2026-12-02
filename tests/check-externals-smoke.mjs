@@ -126,6 +126,32 @@ try {
     "错误消息应指认该说明符"
   );
 
+  /* 8. R4：本包产物必须内联 three —— 裸 require("three") → 1 */
+  const bareThree = join(temp, "bare-three");
+  mkdirSync(bareThree, { recursive: true });
+  writeFileSync(join(bareThree, "client.js"), 'require("three");');
+  writeFileSync(join(bareThree, "package.json"), JSON.stringify({ name: "dsh-v-explorer" }));
+  r = run(join(bareThree, "client.js"), join(bareThree, "package.json"), {});
+  assert(r.status === 1, `裸 require("three") 应失败（1），实得 ${r.status}：${r.stderr}`);
+  assert(r.stderr.includes("必须打包进 bundle"), "错误消息应指认 three 必须内联");
+
+  /* 9. R4：产物缺少 three 运行期标记 → 1（本包包名才生效） */
+  const noMarker = join(temp, "no-marker");
+  mkdirSync(noMarker, { recursive: true });
+  writeFileSync(join(noMarker, "client.js"), "globalThis.__x = 1;");
+  writeFileSync(join(noMarker, "package.json"), JSON.stringify({ name: "dsh-v-explorer" }));
+  r = run(join(noMarker, "client.js"), join(noMarker, "package.json"), {});
+  assert(r.status === 1, `缺少 three 标记应失败（1），实得 ${r.status}：${r.stderr}`);
+  assert(r.stderr.includes("isWebGLRenderer"), "错误消息应指认缺失标记");
+
+  /* 10. R4 只约束本包：别的包名下同样内容不触发 */
+  const otherPkg = join(temp, "other-pkg");
+  mkdirSync(otherPkg, { recursive: true });
+  writeFileSync(join(otherPkg, "client.js"), "globalThis.__x = 1;");
+  writeFileSync(join(otherPkg, "package.json"), JSON.stringify({ name: "fixture-other" }));
+  r = run(join(otherPkg, "client.js"), join(otherPkg, "package.json"), {});
+  assert(r.status === 0, `其它包名不受 R4 约束（应 0），实得 ${r.status}：${r.stderr}`);
+
   /* 真实产物可用性：lib/client.js 存在即对真实 bundle 跑一次（结果不判定，仅确认可执行不抛异常路径） */
   const realBundle = join(root, "lib", "client.js");
   if (existsSync(realBundle)) {

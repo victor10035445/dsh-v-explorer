@@ -13,7 +13,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import * as esbuild from "esbuild";
 import { transformReaderCss } from "./src/reader-css.transform.mjs";
 
-const banner = `window.__ModuleLoader__.load({ id: "dsh-v-explorer", factory: (require) => {
+const banner = `/*! dsh-v-explorer — bundles three.js 0.187.0 (MIT, Copyright © 2010-2026 three.js authors); see THIRD-PARTY.md. */
+window.__ModuleLoader__.load({ id: "dsh-v-explorer", factory: (require) => {
 "use strict";
 var module = { exports: {} };
 var exports = module.exports;`;
