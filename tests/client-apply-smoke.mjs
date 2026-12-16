@@ -8,6 +8,8 @@
  *     注册分支：id / order / locale 与组件就位（two-model-preview-in-chat）
  *  5. locale 字典注册 zh/en 且含 mp.* 键；右栏默认宽度预置 300
  *  6. documentPreviews 缺席时静默降级：不注册渲染器与会话内入口，但其它槽位照常注册
+ *  7. bundle 注册携带 meta.stylesheets（reader-theme.css / explorer.css 两份构建期样式），
+ *     且 bundle factory 内不含样式文本、不再手插 <style>（样式通道交还 Modules/renderer）
  * 运行：node tests/client-apply-smoke.mjs（需先 pnpm build）
  */
 import { readFileSync } from "node:fs";
@@ -27,16 +29,36 @@ const eq = (actual, expected, message) =>
 
 /* ---- 载入 bundle factory（模拟 client-modules 的 __ModuleLoader__） ---- */
 const code = readFileSync(bundlePath, "utf8");
-let factory = null;
+let registration = null;
 const previousWindow = globalThis.window;
-globalThis.window = { __ModuleLoader__: { load: (module) => { factory = module.factory; } } };
+globalThis.window = { __ModuleLoader__: { load: (module) => { registration = module; } } };
 try {
   vm.runInThisContext(code, { filename: bundlePath });
 } finally {
   if (previousWindow === undefined) delete globalThis.window;
   else globalThis.window = previousWindow;
 }
+const factory = registration?.factory;
 assert(typeof factory === "function", "bundle 注册了 factory");
+eq(registration.id, "dsh-v-explorer", "bundle id");
+assert(typeof registration.meta === "function", "bundle 注册携带 meta 工厂");
+const stylesheets = registration.meta()?.stylesheets ?? {};
+eq(Object.keys(stylesheets).sort().join(","), "explorer.css,reader-theme.css", "meta.stylesheets 携带两份样式");
+const styleText = (name) => {
+  const descriptor = stylesheets[name];
+  assert(typeof descriptor?.text === "function", `${name}.text 是函数`);
+  const css = descriptor.text({ asset: (reference) => reference });
+  assert(typeof css === "string" && css.length > 0, `${name}.text 返回非空样式文本`);
+  return css;
+};
+const readerThemeCss = styleText("reader-theme.css");
+const explorerCss = styleText("explorer.css");
+assert(readerThemeCss.includes(".dve-rp"), "reader-theme.css 是作用域化 Reader Pro 主题");
+assert(explorerCss.includes(".dve-paneBody"), "explorer.css 是页型体样式");
+assert(!factory.toString().includes(".dve-paneBody"), "factory 内不含页型体样式文本");
+assert(!factory.toString().includes(".dve-rp{"), "factory 内不含 Reader Pro 样式文本");
+assert(!factory.toString().includes("document.head"), "factory 不再操作 document.head 手插 <style>");
+assert(!code.includes("virtual:dve-reader-css"), "virtual:dve-reader-css 虚拟模块已退役");
 
 /** 最小 react 桩：apply 期不渲染组件，只需要模块可解析。 */
 const reactStub = {
@@ -60,6 +82,24 @@ assert(typeof moduleExports.apply === "function", "bundle 导出 apply");
 for (const service of ["documentPreviews", "slots", "locale", "sidebarRightTabs", "sidebarRight", "remote", "remote.workspaceFiles"]) {
   assert(moduleExports.inject.includes(service), `inject 声明包含 ${service}`);
 }
+for (const service of ["slots", "locale", "sessions", "layout"]) {
+  assert(moduleExports.inject.includes(service), `Cordis inject 保留服务键 ${service}`);
+}
+const rootPkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+eq(rootPkg.engines?.dsh, "^0.3.0-rc.2", "package.json engines.dsh 版本门禁");
+const declaredPackages = rootPkg.dsh?.client?.inject ?? [];
+for (const pkg of [
+  "@deepseek-ai/dsh-api-workspace-files",
+  "@deepseek-ai/dsh-api-remotes",
+  "@deepseek-ai/dsh-client-ui-sidebar-right",
+  "@deepseek-ai/dsh-client-ui-sidebar-documentpreview"
+]) {
+  assert(declaredPackages.includes(pkg), `dsh.client.inject 含到达声明 ${pkg}`);
+}
+assert(
+  moduleExports.inject.every((entry) => !entry.startsWith("@deepseek-ai/")),
+  "Cordis inject 只放服务名（包名到达声明在 package.json.dsh.client.inject）"
+);
 
 /* ---- 桩 ctx ---- */
 function makeCtx({ withPreviews = true } = {}) {

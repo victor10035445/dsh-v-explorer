@@ -2,13 +2,13 @@
 
 [简体中文](README.md) | **English**
 
-An **official side-panel extension** for DeepSeek Harness Web: takes over the official files tab as an extension to provide an enhanced file tree, and adds a bookmarks tab, line-range reference excerpts, a 3D model preview renderer, and in-chat model shortcuts. Purely additive — uninstalling or degrading restores the official tree. **Minimum DSH version: 0.2.1-rc.5**.
+An **official side-panel extension** for DeepSeek Harness Web: takes over the official files tab as an extension to provide an enhanced file tree, and adds a bookmarks tab, line-range reference excerpts, a 3D model preview renderer, and in-chat model shortcuts. Purely additive — uninstalling or degrading restores the official tree. **Minimum DSH version: 0.3.0-rc.2** (0.2.x is no longer supported since 0.3.0-rc.2 — the change feed migrated to the three-argument directory-watch form; users still on 0.2.x should install a historical release tag such as `v0.5.0`).
 
 ## Features
 
 - **files tab** (takes over the official file tree): lazy directory loading, clicking a file opens the official preview via `openResource`, clicking a directory only expands; context menu — reveal in file manager / copy path / insert into session / add bookmark ★ / open HTML in default browser / run a batch script (`.bat`·`.cmd`, own console window with the script's folder as working directory, same as double-clicking in Explorer; Windows hosts only); dot-prefixed hidden entries are shown (no bookmarking)
 - **bookmarks tab** (new tab): session-scoped bookmark list, each bookmark a virtual subtree root (lazy loading, independent expansion); stale bookmarks kept with strikethrough; shares one repository with the files tree (★ badge + right-click toggle); persisted at `<cwd>/.dsh-v-explorer/bookmarks.json` (limit 100, idempotent dedup), multi-tab sync via SSE; bookmark subtrees follow the change stream (silent re-pull of expanded levels + immediate absent pruning, same cadence as the files tree)
-- **Change-feed auto refresh**: a managed stream following the official ChangeFeed semantics, 500ms debounced silent re-pull of expanded directories (one shared orchestration across the files tree and the bookmarks tab); immediate absent pruning, visibility/focus fallbacks; directory reads handled by the official workspaceFiles Remote
+- **Change-feed auto refresh**: a managed stream on the three-argument directory-watch form, aggregating the root stream plus expanded-directory streams (0.3.0-rc.2 directory watches observe direct children only), 500ms debounced silent re-pull of expanded directories (one shared orchestration across the files tree and the bookmarks tab); immediate absent pruning, visibility/focus fallbacks; directory reads handled by the official workspaceFiles Remote
 - **First-visit seeding, then yield to persistence**: for a session with **no persistence traces** (a new session, or an old one whose panel was never opened) the plugin seeds **once** — expands the official side panel and pins files + bookmarks open (the two most-used pages, files kept in front); from then on that session's collapse/expand/page-close/layout/reload restore belongs entirely to the official 0.2.1 per-session persistence, and the plugin never touches it again. Seeding is robust to mount timing (low-frequency polling with retry/repair, only while installed). **Behavioural difference (specified intent, not a bug)**: after a manual collapse, reloading or switching back **no longer** re-opens the panel (0.1.5 used to); **default width** settles at the 300px contract minimum (the official first-open seed of 45% viewport is too wide — seeded through the official write path, in-session drag widths still respected)
 - **"Reference" excerpts**: `引用<path>#start-end` syntax indexes a file range into the prompt; frozen at send time (`agent/pre-step` capture, failures degrade without failing the turn); send from session selection, managed by the composer chip bar (drafts via the official input facade)
 - **Preview renderers**: Markdown Reader Pro theme and JSON prettify, rendered inside the official preview
@@ -31,6 +31,8 @@ dsh plugin --profile web add "link:<clone path>"
 
 **Restart `dsh web`** afterwards and refresh the page. For an installed environment, add `- insert: [{id: dsh-v-explorer, name: dsh-v-explorer}]` to `~/.dsh/profiles/web/cordis.patch.yml` to hot-reload (`patchReload: live`).
 
+> **Version gate**: `package.json` declares `engines.dsh: ^0.3.0-rc.2`; 0.2.x hosts refuse to load the plugin (a loud failure). Upgrade DSH, or roll back to a historical release tag (for example `v0.5.0`, the 0.2.1-rc.5-compatible release).
+
 ## Build from source
 
 ```sh
@@ -38,6 +40,10 @@ pnpm install
 pnpm build        # esbuild: src/client.jsx → lib/client.js
 pnpm check        # syntax check + externals drift check (check-externals.mjs)
 ```
+
+The built `lib/client.js` registers via `window.__ModuleLoader__.load({ id, factory, meta })`; `meta.stylesheets` carries two build-time stylesheets (`reader-theme.css`: `src/markdown-reader-pro.css` through the `src/reader-css.transform.mjs` scope transform; `explorer.css`: `src/explorer.css`), installed and disposed by the DSH Modules/renderer channel — the plugin no longer injects `<style>` at runtime. `engines.dsh: ^0.3.0-rc.2` is bound to the meta form: a meta bundle on an older host would "load but have no styles", so the version gate rejects it.
+
+Seed table re-derivation (full steps in the `check-externals.mjs` header): anchor on the 0.3.0-rc.2 install tree (Desktop: `resources/app.asar/dsh/node_modules/@deepseek-ai`), search `@deepseek-ai/dsh-web-frontend/dist/assets/index-*.js` for the `staticModules` literal table (`@deepseek-ai/dsh-host-frontend-static` is only the host-side SPA dist server and carries no dist assets), then union the `provides` table of `@deepseek-ai/dsh-client-ui-react` (React family + `@tanstack/react-virtual`) and the three immediately dynamic ui packages (ui-slots / ui-primitives / ui-dockkit; bare name and `/client` resolve to the same exports). The ≤0.2.x npm-global `dsh-web-frontend/dist` path is historical reference only.
 
 ## Architecture
 
@@ -47,8 +53,8 @@ pnpm check        # syntax check + externals drift check (check-externals.mjs)
 | Client `src/` | official side-panel tab takeover (files / bookmarks) + change-feed hub + reference excerpts + preview renderers, split into focused modules |
 | 3D preview `src/model-*.mjs`·`model-preview.jsx` | three.js integration (viewport / lights / grid / fit-to-box / parser dispatch / external deps / unmount disposal) + pure logic (extensions, size-limit decisions, address & relative-path safety, GLB compression detection) + a tab-scoped view-state bus (body ↔ toolbar); three is bundled (**not** external, guarded by `check-externals` R4) |
 | In-chat entries `src/model-preview-chat.*` | `conversation.chat.turnTail` model bar + `deliverables.file.actions` card action; pure logic (presented-coordinate lookup / path normalization & dedup / cap & fold / prose path extraction) kept apart from rendering and node-testable |
-| `check-externals.mjs` | build-time externals drift check: every bare require in the bundle must resolve against the platform module table (seed word or declared), `dsh.client` declarations must not dangle; R4 additionally requires this package to inline three with its runtime marker |
-| `build.mjs` | esbuild bundles into a factory; react and other seed deps stay external |
+| `check-externals.mjs` | build-time externals drift check: every bare require in the bundle must resolve against the platform module table (seed word or declared, 0.3.0-rc.2 table baseline; derivation in the header), `dsh.client` declarations must not dangle; R4 additionally requires this package to inline three with its runtime marker |
+| `build.mjs` | esbuild bundles into a factory; bundle `meta.stylesheets` carries the two build-time stylesheets (reader theme + explorer page chrome); react and other seed deps stay external |
 
 ## 3D preview
 

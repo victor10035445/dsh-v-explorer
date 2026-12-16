@@ -16,51 +16,9 @@ import { inputFacade, readDraft, writeDraft, ctxRef } from "./input-facade.mjs";
 import { copyText } from "./api.mjs";
 import { uiBus } from "./ui-bus.jsx";
 import { services } from "./services.mjs";
-import { fileAddressFor, joinWorkspacePath } from "./workspace-path.mjs";
-
-/** 悬停/校验读出的区间行集：绝对行号自算（range 读的行窗从 1 计数）。 */
-function rangeLinesOf(text, start, end) {
-  const raw = String(text ?? "").split("\n");
-  const lines = [];
-  for (let i = 0; i < raw.length && start.line + i <= end.line; i++) {
-    lines.push({ n: start.line + i, t: raw[i] });
-  }
-  return lines;
-}
-
-/** 读目标行区间；失败语义交给 Remote 失败。返回 {lines, eof}。 */
-async function readRange(sessionId, cwd, rel, start, end) {
-  const remote = ctxRef.current?.remote?.workspaceFiles;
-  if (!remote) throw new Error("remote unavailable");
-  const abs = joinWorkspacePath(cwd, rel);
-  const limit = Math.max(1, end.line - start.line + 1);
-  const result = await remote.read(sessionId, abs, { offset: start.line - 1, limit });
-  if (!result.ok) {
-    const failure = result.error ?? {};
-    const error = new Error(failure.message ?? failure.code ?? "read failed");
-    error.code = failure.code;
-    throw error;
-  }
-  const text = result.value?.text ?? "";
-  const eof = result.value?.eof !== false;
-  const lines = rangeLinesOf(text, start, end);
-  if (lines.length === 0 && eof && !text) {
-    const error = new Error("line out of range");
-    error.code = "workspace-file/line-out-of-range";
-    throw error;
-  }
-  return { lines, eof };
-}
-
-/** 文件行数为 0（空文件/目录）时补一次 stat 判定（目录引用无效）。 */
-async function isDirectory(sessionId, cwd, rel) {
-  try {
-    const result = await ctxRef.current?.remote?.workspaceFiles?.stat(sessionId, joinWorkspacePath(cwd, rel));
-    return result?.ok ? result.value?.type === "directory" : false;
-  } catch {
-    return false;
-  }
-}
+import { fileAddressFor } from "./workspace-path.mjs";
+import { isAbortError, isDirectory, readRange } from "./chip-read.mjs";
+import { sessionCwdOf } from "./session-cwd.mjs";
 
 export function RefChipBar({ sessionId }) {
   const t = services.t;
@@ -93,21 +51,40 @@ export function RefChipBar({ sessionId }) {
     const keysOf = (tk) => sessionId + "\n" + tk.path + "#" + tk.start.line + "-" + tk.end.line;
     const missing = [...new Set(tokens.map(keysOf))].filter((key) => !cacheRef.current.has(key));
     if (missing.length === 0) return undefined;
+    /* 校验批次级取消：tokens/会话变化或组件卸载即中止在途 read/stat。 */
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
+      const remote = ctxRef.current?.remote?.workspaceFiles;
       for (const tk of tokens) {
+        if (controller.signal.aborted) return;
         const key = keysOf(tk);
         if (cacheRef.current.has(key)) continue;
         try {
-          const data = await readRange(sessionId, cwd, tk.path, tk.start, tk.end);
-          cacheRef.current.set(key, { ok: true, lines: data.lines });
+          const data = await readRange({
+            remote,
+            sessionId,
+            cwd,
+            rel: tk.path,
+            start: tk.start,
+            end: tk.end,
+            signal: controller.signal
+          });
+          if (controller.signal.aborted) return;
+          cacheRef.current.set(key, { ok: true, lines: data.lines, truncated: data.truncated === true });
         } catch (error) {
-          const dir = error.code === "workspace-file/not-file" || (await isDirectory(sessionId, cwd, tk.path));
+          if (controller.signal.aborted || isAbortError(error)) return;
+          const dir = await isDirectory({ remote, sessionId, cwd, rel: tk.path, signal: controller.signal });
+          if (controller.signal.aborted || isAbortError(error)) return;
           cacheRef.current.set(key, { ok: false, dir, reason: String(error?.message || error) });
         }
       }
+      if (controller.signal.aborted) return;
       bumpValidity((v) => v + 1);
     }, 350);
-    return () => clearTimeout(timer);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [tokens, sessionId]);
 
@@ -144,12 +121,12 @@ export function RefChipBar({ sessionId }) {
   const chipHover = (tk, el) => {
     const cached = lookup(tk);
     const lines = cached?.ok ? cached.lines : null;
-    if (!lines || lines.length === 0) {
+    if (!lines || (lines.length === 0 && cached?.truncated !== true)) {
       setPop(null);
       return;
     }
     const rect = el.getBoundingClientRect();
-    setPop({ x: rect.left, bottom: window.innerHeight - rect.top + 6, lines });
+    setPop({ x: rect.left, bottom: window.innerHeight - rect.top + 6, lines, truncated: cached?.truncated === true });
   };
 
   return (
@@ -194,6 +171,7 @@ export function RefChipBar({ sessionId }) {
               <span className="dve-chipPopT">{line.t || " "}</span>
             </div>
           ))}
+          {pop.truncated && <div className="dve-chipPopNote">{t("ex.refTruncated")}</div>}
         </div>
       )}
     </div>
@@ -202,10 +180,5 @@ export function RefChipBar({ sessionId }) {
 
 /** 当前会话 cwd（sessions.list 快照）。 */
 function currentCwd(sessionId) {
-  try {
-    const snap = ctxRef.current?.sessions?.list?.getSnapshot?.();
-    return snap?.byId?.[sessionId]?.cwd;
-  } catch {
-    return undefined;
-  }
+  return sessionCwdOf(ctxRef.current, sessionId);
 }

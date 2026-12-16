@@ -1,17 +1,34 @@
 /**
  * dsh-v-explorer 客户端构建：
  * esbuild 把 src/client.jsx 打包成 factory 形式的 lib/client.js
- * （window.__ModuleLoader__.load 包裹；react / @deepseek-ai/* 全部 external，
- *  由 DSH client-modules 的引导基线提供；markdown-it 打进包内）。
+ * （window.__ModuleLoader__.load({ id, factory, meta }) 包裹；react / @deepseek-ai/*
+ *  全部 external，由 DSH client-modules 的引导基线提供；markdown-it 打进包内）。
  *
- * Markdown 预览主题：`src/markdown-reader-pro.css` 是**单一来源**。
- * 构建时读取它，经 transformReaderCss（src/reader-css.transform.mjs）做作用域
- * 变换后，通过虚拟模块 `virtual:dve-reader-css` 注入 src/client.jsx——
- * 改主题只需改那个 css 文件然后重新 `pnpm build`。
+ * 样式通道（0.2.2-rc.2 起的客户端模块元信息 `meta.stylesheets`）：
+ *  - 两份样式描述——`reader-theme.css` 与 `explorer.css`（键是稳定的路径形态标识，
+ *    无真实文件对应）；`text(context)` 直返构建期字符串，不调用 context.asset()。
+ *  - Reader Pro 主题：`src/markdown-reader-pro.css` 是**单一来源**，构建期经
+ *    transformReaderCss（src/reader-css.transform.mjs）做作用域变换后内联进 meta。
+ *  - 页型体：`src/explorer.css` 是**单一来源**，构建期原样内联进 meta。
+ *  - CSS 文本不进 bundle factory（factory 内不得残留样式文本）；安装/卸载/替换
+ *    语义交还 Modules/renderer 通道，插件运行时不手插 <style>。
+ * 改样式只需改对应 css 文件然后重新 `pnpm build`。
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import * as esbuild from "esbuild";
 import { transformReaderCss } from "./src/reader-css.transform.mjs";
+
+/** Reader Pro 主题（作用域化）与页型体 CSS：构建期生成，唯一落点是 bundle meta。 */
+const readerCss = transformReaderCss(
+  readFileSync(new URL("./src/markdown-reader-pro.css", import.meta.url), "utf8")
+);
+const explorerCss = readFileSync(new URL("./src/explorer.css", import.meta.url), "utf8");
+
+/** Bundle 元信息（官方 0.3.0-rc.2 产物同形：meta 是返回 { stylesheets } 的工厂）。 */
+const meta = `meta: () => ({ stylesheets: {
+  "reader-theme.css": { text: () => ${JSON.stringify(readerCss)} },
+  "explorer.css": { text: () => ${JSON.stringify(explorerCss)} }
+} })`;
 
 const banner = `/*! dsh-v-explorer — bundles three.js 0.187.0 (MIT, Copyright © 2010-2026 three.js authors); see THIRD-PARTY.md. */
 window.__ModuleLoader__.load({ id: "dsh-v-explorer", factory: (require) => {
@@ -20,19 +37,7 @@ var module = { exports: {} };
 var exports = module.exports;`;
 
 const footer = `return module.exports;
-} });`;
-
-/** 虚拟模块：把变换后的 Reader Pro CSS 以字符串形式 import 进 client.jsx。 */
-const readerCssPlugin = {
-  name: "dve-reader-css",
-  setup(build) {
-    build.onResolve({ filter: /^virtual:dve-reader-css$/ }, (args) => ({ path: args.path, namespace: "reader-css" }));
-    build.onLoad({ filter: /.*/, namespace: "reader-css" }, () => ({
-      contents: transformReaderCss(readFileSync(new URL("./src/markdown-reader-pro.css", import.meta.url), "utf8")),
-      loader: "text"
-    }));
-  }
-};
+}, ${meta} });`;
 
 await esbuild.build({
   entryPoints: ["src/client.jsx"],
@@ -45,7 +50,6 @@ await esbuild.build({
   banner: { js: banner },
   footer: { js: footer },
   external: ["react", "react/jsx-runtime", "react-dom", "@deepseek-ai/*"],
-  plugins: [readerCssPlugin],
   minify: true,
   legalComments: "none",
   logLevel: "info"

@@ -197,6 +197,22 @@ export function FilesTabBody({ useTabInfo, sessionId, useSessions, t }) {
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [sessionId, root, visible]);
 
+  /* 展开目录流发布：宿主目录 watch 只观察直接子项、根 watch 不递归，hub 以
+     「根流 + 展开目录流」聚合。这里把当前展开集合按 owner 发布给 hub；
+     可见性随 active 同步，收起/隐藏即时收缩目录流；model.version 每次 bump
+     都带最新集合重发（hub 对等价集合 no-op）。 */
+  useEffect(() => {
+    if (!services.hub || typeof services.hub.setExpandedDirs !== "function" || sessionId === undefined) return;
+    services.hub.setExpandedDirs(sessionId, `${tab.id}:files`, active ? [...model.expanded] : []);
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [sessionId, tab.id, active, model.version]);
+  useEffect(() => {
+    if (!services.hub || typeof services.hub.setExpandedDirs !== "function" || sessionId === undefined) return undefined;
+    const owner = `${tab.id}:files`;
+    return () => services.hub.setExpandedDirs(sessionId, owner, []);
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [sessionId, tab.id]);
+
   /* tab 显隐过渡：隐藏→可见补刷一次（sidebar 收起期间错过的变更）。 */
   useEffect(() => {
     if (visible) refreshTickRef.current?.();

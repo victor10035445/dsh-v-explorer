@@ -110,6 +110,7 @@ eq(jsonDef.title(), "T:rd.json", "json title 为 locale 函数");
 {
   let disposed = 0;
   const frames = [];
+  const changesCalls = [];
   const remote = {
     /* $stream 契约的最小测试替身：open(signal) → 原始帧生成器；dispose 中止。 */
     $stream: ({ open }) => {
@@ -127,26 +128,33 @@ eq(jsonDef.title(), "T:rd.json", "json title 为 locale 函数");
       };
     },
     workspaceFiles: {
-      changes: (sessionId, signal) => ({
-        async *[Symbol.asyncIterator]() {
-          try {
-            yield { kind: "ready" };
-            yield { kind: "change", change: { absolutePath: "C:/r/a.md", version: 1 } };
-            /* 挂起直到 dispose */
-            await new Promise((resolve, reject) => {
-              signal?.addEventListener("abort", () => reject(new Error("disposed")), { once: true });
-            });
-          } finally {
-            disposed += 1;
+      changes: (sessionId, watchPath, signal) => {
+        changesCalls.push({ sessionId, watchPath, signal });
+        return {
+          async *[Symbol.asyncIterator]() {
+            try {
+              yield { kind: "ready" };
+              yield { kind: "change", change: { absolutePath: "C:/r/a.md", version: 1 } };
+              /* 挂起直到 dispose */
+              await new Promise((resolve, reject) => {
+                signal?.addEventListener("abort", () => reject(new Error("disposed")), { once: true });
+              });
+            } finally {
+              disposed += 1;
+            }
           }
-        }
-      })
+        };
+      }
     }
   };
-  const hub = createChangesHub(() => remote);
+  const hub = createChangesHub(() => remote, () => "C:/r");
   const off1 = hub.follow("s1", (frame) => frames.push(frame));
   const off2 = hub.follow("s1", (frame) => frames.push(frame));
   await new Promise((resolve) => setTimeout(resolve, 30));
+  eq(changesCalls.length, 1, "根流每会话至多一条（两个 follower 共享）");
+  eq(changesCalls[0].sessionId, "s1", "changes 首参为 sessionId");
+  eq(changesCalls[0].watchPath, "C:/r", "changes 第二参为会话 cwd（watchPath）");
+  assert(changesCalls[0].signal !== undefined, "changes 第三参为取消 signal");
   eq(frames.length, 4, "两个 follower 各收两帧");
   eq(frames[0].kind, "ready", "ready 帧分发");
   off1();

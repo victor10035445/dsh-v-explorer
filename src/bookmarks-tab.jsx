@@ -164,7 +164,22 @@ export function BookmarksTabBody({ useTabInfo, sessionId, useSessions, t }) {
     });
     return () => sync.dispose();
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [sessionId, visible]);
+  }, [sessionId, visible, cwd]);
+
+  /* 展开目录流发布：把书签子树当前展开集合按 owner 发布给 hub（根 watch 不
+     递归，hub 以「根流 + 展开目录流」聚合）；可见性随 active 同步，收起/隐藏
+     即时收缩目录流；model.version 每次 bump 都带最新集合重发（等价集合 no-op）。 */
+  useEffect(() => {
+    if (!services.hub || typeof services.hub.setExpandedDirs !== "function" || sessionId === undefined) return;
+    services.hub.setExpandedDirs(sessionId, `${tab.id}:bookmarks`, active ? [...model.expanded] : []);
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [sessionId, tab.id, active, model.version]);
+  useEffect(() => {
+    if (!services.hub || typeof services.hub.setExpandedDirs !== "function" || sessionId === undefined) return undefined;
+    const owner = `${tab.id}:bookmarks`;
+    return () => services.hub.setExpandedDirs(sessionId, owner, []);
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [sessionId, tab.id]);
 
   /* tab 显隐过渡：隐藏→可见补刷一次（收起期间错过的变更）。 */
   useEffect(() => {
