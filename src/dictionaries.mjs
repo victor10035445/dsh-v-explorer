@@ -4,15 +4,9 @@
  */
 
 const zh = {
-  /* 文件页型（files 接管） */
-  "files.typeLabel": "文件",
-  "files.guideTitle": "工作区文件",
-  "files.guideDescription": "浏览本会话工作区的文件",
+  /* 书签子树读取状态（files 页型已让位官方） */
   "files.loading": "读取中…",
   "files.empty": "空目录",
-  "files.truncated": "条目太多，只显示了一部分。",
-  "files.noWorkspace": "这个会话没有工作区目录。",
-  "files.reload": "重新读取",
   "files.errNotFound": "这个目录不在了。可能已被移动或删除。",
   "files.errOutside": "这个目录在工作区之外，侧栏不会读取它。",
   "files.errNotDir": "这不是一个目录。",
@@ -23,11 +17,11 @@ const zh = {
   "bm.title": "书签",
   "bm.guideTitle": "书签",
   "bm.guideDescription": "收藏的工作区文件与目录",
-  "bm.empty": "还没有书签。在文件树右键「加入书签」。",
+  "bm.empty": "还没有书签。右键文件或文件夹即可加入书签。",
   "bm.errLoad": "书签读取失败",
   "bm.gone": "已失效",
 
-  /* 行菜单（files / 书签共用） */
+  /* 共享菜单贡献动作（官方 files 树行 / 书签行） */
   "menu.openDir": "打开所在目录",
   "menu.copyPath": "复制路径",
   "menu.insertRef": "插入到会话",
@@ -84,20 +78,13 @@ const zh = {
   "ex.refTruncated": "摘录已按字节上限截断",
   "ex.noSession": "没有当前会话",
   "ex.sendRef": "发送引用到会话",
-  "ex.copyRef": "复制引用",
-  "ex.star": "已收藏"
+  "ex.copyRef": "复制引用"
 };
 
 /** 英文字典（键集合与 zh 对齐，官方 locale 检查要求）。 */
 const en = {
-  "files.typeLabel": "Files",
-  "files.guideTitle": "Workspace files",
-  "files.guideDescription": "Browse files in this session's workspace",
   "files.loading": "Reading…",
   "files.empty": "Empty directory",
-  "files.truncated": "Too many entries, showing only some of them.",
-  "files.noWorkspace": "This session has no workspace directory.",
-  "files.reload": "Reload",
   "files.errNotFound": "That directory is gone. It may have been moved or deleted.",
   "files.errOutside": "That directory is outside the workspace, so the sidebar will not read it.",
   "files.errNotDir": "That is not a directory.",
@@ -107,7 +94,7 @@ const en = {
   "bm.title": "Bookmarks",
   "bm.guideTitle": "Bookmarks",
   "bm.guideDescription": "Pinned workspace files and directories",
-  "bm.empty": "No bookmarks yet. Right-click a row in the file tree to add one.",
+  "bm.empty": "No bookmarks yet. Right-click a file or folder to add one.",
   "bm.errLoad": "Failed to load bookmarks",
   "bm.gone": "missing",
 
@@ -164,8 +151,7 @@ const en = {
   "ex.refTruncated": "Excerpt truncated at the byte limit",
   "ex.noSession": "No current session",
   "ex.sendRef": "Send reference to chat",
-  "ex.copyRef": "Copy reference",
-  "ex.star": "Bookmarked"
+  "ex.copyRef": "Copy reference"
 };
 
 export const dictionaries = { zh, en };

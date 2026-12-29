@@ -2,19 +2,21 @@
  * live-read-forms.mjs — V-A3 真机探测：workspaceFiles.read 的 `{offset, limit}`
  * 与 `{offset}` 双形态对照（third-explorer-live-verification 任务 1.2）。
  *
- * 走 0.3.0-rc.2 页面的同一条 HTTP Remote 通道（POST /api/workspaceFiles/read，
+ * 走 0.4.0-rc.1 页面的同一条 HTTP Remote 通道（POST /api/workspaceFiles/read，
  * 浏览器 token 换 cookie 后携带），不依赖浏览器自动化：
  *   node tests/live-read-forms.mjs \
  *     --url "http://127.0.0.1:<port>/?token=<token>" \
  *     --session "session-<id>" \
- *     --file "lines.txt" \
+ *     --file "C:/path/to/lines.txt" \
  *     --offset 10 --limit 5
  *
  * 也可用环境变量 DSH_LIVE_URL / DSH_LIVE_SESSION / DSH_LIVE_FILE。
  * 输出是一份可直接粘贴进 verification.md 的 JSON 证据；脚本只探测与取证，
  * 判定以 verification.md 的人工确认为准。
  */
-const USAGE = "usage: node tests/live-read-forms.mjs --url <entry-url-with-token> --session <sessionId> --file <path> [--offset N] [--limit N] [--cookie <cookie>]";
+import { workspaceLocation } from "../src/workspace-path.mjs";
+
+const USAGE = "usage: node tests/live-read-forms.mjs --url <entry-url-with-token> --session <sessionId> --file <absolute-path> [--offset N] [--limit N] [--cookie <cookie>]";
 
 function parseArgs(argv) {
   const args = {};
@@ -42,6 +44,7 @@ const offset = Number(args.offset ?? 10);
 const limit = Number(args.limit ?? 5);
 if (!Number.isSafeInteger(offset) || offset < 1) throw new Error("--offset must be a positive integer");
 if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("--limit must be a positive integer");
+const location = workspaceLocation(file);
 
 const origin = new URL(entryUrl).origin;
 let cookie = args.cookie ?? "";
@@ -112,12 +115,12 @@ await loginIfNeeded();
 
 const withLimitResponse = await remoteCall("workspaceFiles/read", {
   workspaceFileScopeId: sessionId,
-  path: file,
+  location,
   range: { offset, limit }
 });
 const offsetOnlyResponse = await remoteCall("workspaceFiles/read", {
   workspaceFileScopeId: sessionId,
-  path: file,
+  location,
   range: { offset }
 });
 

@@ -1,5 +1,5 @@
 /**
- * check-externals.mjs — 构建期 externals 漂移检查（0.3.0-rc.2 模块表适配，规格 platform-compat）。
+ * check-externals.mjs — 构建期 externals 漂移检查（0.4.0-rc.1 模块表适配，规格 platform-compat）。
  *
  * 对 bundle 产物的全部裸 require 说明符与 package.json 的 dsh.client 声明做
  * 双向交叉校验（运行时对应物：dsh-client-modules 的 makeRequire 三级解析与
@@ -23,8 +23,8 @@
  *
  * 退出码：0 通过；1 漂移失败（R1/R2/R4）；2 环境不可用（文件缺失 / R3）。
  *
- * seed 允许表再推导方法（DSH 升级后务必刷新；0.3.0-rc.2 实测，2026-12-16）：
- *  1. 安装树锚点：Desktop 0.3.0-rc.2 取
+ * seed 允许表再推导方法（DSH 升级后务必刷新；0.4.0-rc.1 实测，2026-12-29）：
+ *  1. 安装树锚点：Desktop 0.4.0-rc.1 取
  *       <安装目录>/resources/app.asar/dsh/node_modules/@deepseek-ai/
  *     （CLI/npm 安装取对应 @deepseek-ai 目录）。app.asar 用 Electron 自带 Node 读取：
  *       ELECTRON_RUN_AS_NODE=1 "<安装目录>/DeepSeek Harness.exe" <script.js>
@@ -33,15 +33,17 @@
  *  2. 前端 dist 与静态种子：`@deepseek-ai/dsh-web-frontend/dist/assets/index-*.js`
  *     （`@deepseek-ai/dsh-host-frontend-static` 是宿主侧 SPA dist 服务器：dsh-web-app 把
  *     distIndex 解析为 dsh-web-frontend/dist/index.html 后传入，该包本身不含 dist 资产）。
- *     搜 `staticModules`，取 create 调用旁的字面量函数实参（形如 `staticModules: rw()`），
- *     再找 `function rw(){...}` 的字面量返回表——0.3.0-rc.2 实测 `rw()` 仅返回
+ *     搜 `staticModules`，取 create 调用旁的字面量函数实参（0.4.0-rc.1 形如
+ *     `staticModules: aw()`），再找 `function aw(){...}` 的字面量返回表——该版实测 `aw()` 仅返回
  *     `@deepseek-ai/cordis` / `zod` / `@deepseek-ai/dsh-client-store` 三项静态种子。
  *  3. 动态种子并集：react 族 4 项（react、react/jsx-runtime、react-dom、react-dom/client）与
  *     `@tanstack/react-virtual` 由 `@deepseek-ai/dsh-client-ui-react`（immediately 动态插件）
  *     bundle 的 `provides` 表提供；三个 ui 包（ui-slots / ui-primitives / ui-dockkit）同为
  *     immediately 动态插件（0.2.3-alpha.2 起），模块 id = 包名（裸名与 `<包名>/client` 经
  *     stripClientSuffix 归一化到同一 id）。
- *  4. 0.3.0-rc.2 实测核对（2026-12-16）：以上并集与 0.2.1-rc.5 的 SEED_WORDS 11 项完全一致
+ *  4. 0.4.0-rc.1 实测核对（2026-12-29）：dist `index-BhM5BQUM.js` 的 `staticModules: aw()`
+ *     静态 3 项 + `dsh-client-ui-react/lib/client.js` 的 `provides` 5 项 + 三个 ui 包
+ *     `dsh.client.immediately: true` 的动态种子 3 项。并集与 0.3.0-rc.2 的 SEED_WORDS 11 项完全一致
  *     （零差异：静态种子 3 + provides 5 + 动态 ui 包 3）。
  *  ≤0.2.x 历史参考（旧 npm 全局安装布局）：在
  *   %APPDATA%\npm\node_modules\@deepseek-ai\dsh\node_modules\@deepseek-ai\
@@ -64,7 +66,7 @@ const OWN_PACKAGE = "dsh-v-explorer";
 const BUNDLED_ONLY = [{ name: "three", marker: "isWebGLRenderer" }];
 
 /**
- * 平台 seed word 允许表（0.3.0-rc.2 实测复核一致，2026-12-16；来源与再推导方法见文件头注释）。
+ * 平台 seed word 允许表（0.4.0-rc.1 实测复核一致，2026-12-29；来源与再推导方法见文件头注释）。
  *  - 静态种子（前端 dist `staticModules: rw()` 字面量）：@deepseek-ai/cordis / zod /
  *    @deepseek-ai/dsh-client-store。
  *  - `@deepseek-ai/dsh-client-ui-react`（immediately 动态插件）`provides`：react 族 4 项 +
@@ -76,16 +78,17 @@ const BUNDLED_ONLY = [{ name: "three", marker: "isWebGLRenderer" }];
  *    `<包名>/client`（stripClientSuffix 归一化到同一模块 id）。
  */
 const SEED_WORDS = new Set([
-  // react 族 4 项与 @tanstack/react-virtual：0.3.0-rc.2 起由 dsh-client-ui-react 的 provides 提供。
+  // 0.4.0-rc.1 核对：dsh-client-ui-react/lib/client.js 的 provides 表（5 项）。
   "react",
   "react/jsx-runtime",
   "react-dom",
   "react-dom/client",
+  "@tanstack/react-virtual",
+  // 0.4.0-rc.1 核对：dsh-web-frontend/dist/assets/index-BhM5BQUM.js 的 staticModules: aw()（3 项）。
   "@deepseek-ai/cordis",
   "zod",
-  "@tanstack/react-virtual",
   "@deepseek-ai/dsh-client-store",
-  // 三个 ui 包：0.2.3-alpha.2 起的 immediately 动态插件包（裸名与 /client 双说明符同导出）。
+  // 0.4.0-rc.1 核对：三个 ui 包均为 dsh.client.immediately: true 的动态插件包（裸名与 /client 双说明符同导出）。
   "@deepseek-ai/dsh-client-ui-slots",
   "@deepseek-ai/dsh-client-ui-primitives",
   "@deepseek-ai/dsh-client-ui-dockkit"

@@ -2,19 +2,23 @@
  * dsh-v-explorer — 客户端源码（由 build.mjs 用 esbuild 打包成
  * factory 形式的 lib/client.js；react/@deepseek-ai/* 全部 external）。
  *
- * 官方侧栏接管形态（change official-sidebar-adoption）：
+ * 官方侧栏扩展形态（change yield-files-tab-to-official-tree）：
  *  - 文档渲染器：documentPreviews 注册 Reader Pro markdown（extensions
  *    ["md","markdown"]，extension 带默认胜出官方 markdown）与 JSON 美化
  *    （extensions ["json"]），体挂 sidebar.right.tab.document 座；load-more
  *    由官方宿主托管（scrollportRef），行号导航自消费 navigation.params.line
- *  - 页型：sidebarRightTabs 注册 files（kind "files"，extension 接管官方树，
- *    guide 顺序 10）与 bookmarks（kind "bookmarks"，guide 顺序 20）；体挂
- *    sidebar.right.pane.tab 座。官方树的下拉仍在，可切回
+ *  - 页型：files 完全让位官方 `dsh-client-ui-sidebar-files`（不再注册 kind
+ *    "files" 的 extension / guide entry）；仅注册 bookmarks（kind "bookmarks"，
+ *    guide 顺序 20），体挂 sidebar.right.pane.tab 座
+ *  - 文件树行的增强动作改为官方共享菜单贡献：ctx.contextMenus.register 的
+ *    file / directory 两笔（src/context-menu-actions.mjs，挂 effect 生命周期，
+ *    图标经 contextMenu.icon keyed slot 注册）；书签 tab 行经全局注入的
+ *    useContextMenu / getTriggerProps 接入同一菜单
  *  - 变更流：workspaceFiles.changes 的插件聚合订阅（官方 ChangeFeed 私有），
- *    0.3.0-rc.2 起为按目录 watch 三参形态（watchPath = 会话 cwd）。宿主目录
- *    watch 只观察直接子项，hub 以「根流 + 展开目录流」覆盖已展开子目录；所有
- *    流帧经同一 follow(sessionId, handler) 分发，树身/书签共享；可见才订阅、
- *    归零释放全部流
+ *    0.4.0-rc.1 起为按目录 watch 的 WorkspaceLocation 形态（location.path = 会话 cwd）。
+ *    宿主目录 watch 只观察直接子项，hub 以「根流 + 展开目录流」覆盖已展开子目录；所有
+ *    流帧经同一 follow(sessionId, handler) 分发；唯一 owner 是书签 tab（官方
+ *    files 树自带刷新），可见才订阅、归零释放全部流
  *  - 自动展开（让位语义，change port-dsh-0-2-1-sidebar-yield）：无记忆会话首次
  *    进入时播种一次——展开右栏 + 落出 files + bookmarks 两页（files 保持前台）；
  *    此后让位官方每会话持久化，手动收起/改布局/刷新还原一律不碰
@@ -42,18 +46,18 @@
  * `ctx.sidebarRight.mounted` 观察口缺席时，自动展开与书签 SSE 各自警告一次并
  * 跳过（chip 条级降级）——与 0.1.2 的「响亮失败」不同，这是对未知新版的静默降级。
  */
-import { services, provideServices } from "./services.mjs";
+import { provideServices } from "./services.mjs";
 import { ctxRef } from "./input-facade.mjs";
 import { sessionCwdOf } from "./session-cwd.mjs";
 import { dictionaries } from "./dictionaries.mjs";
 import { createChangesHub } from "./changes-hub.mjs";
 import { installBookmarksEvents } from "./bookmarks-events.mjs";
-import { installConversationSelection, OverlayUi } from "./ui-bus.jsx";
-import { createRowActions } from "./row-menu.jsx";
+import { installConversationSelection, OverlayUi, uiBus } from "./ui-bus.jsx";
+import { createMenuActions, installContextMenuActions } from "./context-menu-actions.mjs";
+import { menuIcons } from "./menu-icons.jsx";
 import { installAutoOpen } from "./auto-open.mjs";
 import { installRightbarDefaultWidth } from "./rightbar-width.mjs";
 import { RefChipBar } from "./chips.jsx";
-import { filesTabDefinition, FilesTabBody, FILES_TAB_ID, GuideFolderGlyph, hookBookmarkVersion } from "./files-tab.jsx";
 import { bookmarksTabDefinition, BookmarksTabBody, BOOKMARKS_TAB_ID, GuideBookmarkGlyph } from "./bookmarks-tab.jsx";
 import { readerMarkdownDefinition, ReaderMarkdownBody, READER_MARKDOWN_ID } from "./reader-markdown.jsx";
 import { readerJsonDefinition, ReaderJsonBody, READER_JSON_ID } from "./reader-json.jsx";
@@ -65,9 +69,12 @@ import { inChatModelEntriesDecision } from "./model-preview-chat.mjs";
 const NS = "dsh-v-explorer";
 
 /** Cordis 服务依赖（loader 等这些服务就绪后才 apply；服务键由 Cordis 注入）。
- *  模块到达保证另由 package.json 的 `dsh.client.inject`（裸包名）声明——0.3.0-rc.2
+ *  模块到达保证另由 package.json 的 `dsh.client.inject`（裸包名）声明——0.4.0-rc.1
  *  的 client-modules 用清单里的包名边排序/预取工厂，Cordis inject 仍是服务名；
- *  官方 client 包同样同时声明 `remote` / `remote.workspaceFiles` 服务键，故保留。
+ *  官方 client 包同样同时声明 `remote` / `remote:workspaceFiles` / `remote:desktopFiles`
+ *  服务键，故保留（desktopFiles 与 workspaceFiles 同包，模块到达由同一条裸包名覆盖）。
+ *  0.4.0-alpha.1 起关联服务键使用冒号形态；属性访问仍是 ctx.remote.workspaceFiles。
+ *  旧点号键由宿主补丁 P19 限期规范化兼容，本插件不依赖。
  *  `sessions` 只读 `list.byId`（cwd 等会话摘要），屏上会话一律走
  *  `sidebarRight.mounted`（0.2.1 起 list 快照无 current）。 */
 export const inject = [
@@ -78,8 +85,11 @@ export const inject = [
   "sidebarRightTabs",
   "sidebarRight",
   "documentPreviews",
+  "contextMenus",
+  "conversation",
   "remote",
-  "remote.workspaceFiles"
+  "remote:workspaceFiles",
+  "remote:desktopFiles"
 ];
 
 /* 样式：Reader Pro 主题与页型体 CSS 由 build.mjs 生成到 bundle meta.stylesheets
@@ -87,10 +97,6 @@ export const inject = [
  * 内不内嵌 CSS 文本，也不在运行时操作 document.head。 */
 
 /* ── 页型 title 座（chip 徽标用；icon 由 guide 定义提供） ── */
-
-function FilesTabTitle({ t }) {
-  return <span className="dve-tabTitle">{t("files.typeLabel")}</span>;
-}
 
 function BookmarksTabTitle({ t }) {
   return <span className="dve-tabTitle">{t("bm.typeLabel")}</span>;
@@ -104,7 +110,21 @@ export function apply(ctx) {
   ctxRef.current = ctx;
   ctx.locale.register(NS, dictionaries);
   const t = ctx.locale.bind(NS);
-  provideServices({ t, actions: createRowActions(t), ctxRef });
+  /* 动作反馈优先走官方共享菜单的 notify（Toast）；官方面缺席时回退插件
+   * shell.overlay toast（降级形态）。 */
+  const notify = (text, success) => {
+    try {
+      if (ctx.contextMenus && typeof ctx.contextMenus.notify === "function") {
+        ctx.contextMenus.notify(text, success === true);
+        return;
+      }
+    } catch {
+      /* 落到插件 toast */
+    }
+    uiBus.toast(text, success === true ? "ok" : "err");
+  };
+  const menuActions = createMenuActions(t, notify);
+  provideServices({ t, actions: menuActions, ctxRef });
 
   /* 右栏默认宽度落定契约最小值（独立于页型接管面——降级形态同样生效；
    * 形状探测缺席即 warn 跳过，见 src/rightbar-width.mjs）。 */
@@ -188,20 +208,13 @@ export function apply(ctx) {
     }
   }
 
-  /* 页型接管：files（extension 胜官方内置）+ bookmarks；变更流与自动展开只在
-     侧栏面完整时装配。 */
+  /* 页型：files 让位官方（不注册 kind files）；只注册 bookmarks。变更流与自动
+     展开只在侧栏面完整时装配。 */
   if (tabs && sidebar && remoteOk) {
     try {
-      tabs.register(filesTabDefinition(t, { folder: GuideFolderGlyph }));
       tabs.register(bookmarksTabDefinition(t, { bookmark: GuideBookmarkGlyph }));
       ctx.slots.inject("sidebar.right.pane.tab", () =>
-        ctx.slots.register({ name: "sidebar.right.pane.tab", key: FILES_TAB_ID, locale: NS }, FilesTabBody)
-      );
-      ctx.slots.inject("sidebar.right.pane.tab", () =>
         ctx.slots.register({ name: "sidebar.right.pane.tab", key: BOOKMARKS_TAB_ID, locale: NS }, BookmarksTabBody)
-      );
-      ctx.slots.inject("sidebar.right.pane.tab.title", () =>
-        ctx.slots.register({ name: "sidebar.right.pane.tab.title", key: FILES_TAB_ID, locale: NS }, FilesTabTitle)
       );
       ctx.slots.inject("sidebar.right.pane.tab.title", () =>
         ctx.slots.register({ name: "sidebar.right.pane.tab.title", key: BOOKMARKS_TAB_ID, locale: NS }, BookmarksTabTitle)
@@ -212,12 +225,21 @@ export function apply(ctx) {
           (sessionId) => sessionCwdOf(ctxRef.current, sessionId)
         )
       });
-      /* ★ 角标随书签仓库变化实时刷新（files-tab 的 repo→版本号桥，装一次）。 */
-      hookBookmarkVersion();
       installAutoOpen(ctx);
     } catch (error) {
       console.warn("[dsh-v-explorer] sidebar page registration skipped:", error);
     }
+  }
+
+  /* 官方共享菜单贡献：file / directory 两类目标（单点实现，effect 生命周期
+     随插件卸载移除）+ contextMenu.icon keyed slot 图标。 */
+  try {
+    const menuInstall = installContextMenuActions(ctx, { t, actions: menuActions, icons: menuIcons });
+    if (!menuInstall.registered) {
+      console.warn("[dsh-v-explorer] contextMenus service unavailable, menu contributions skipped");
+    }
+  } catch (error) {
+    console.warn("[dsh-v-explorer] context menu registration skipped:", error);
   }
 
   /* 引用 chip 条：session 作用域 slot，无 store（数据走模块级仓库/facade）。 */

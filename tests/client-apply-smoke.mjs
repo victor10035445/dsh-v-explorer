@@ -1,7 +1,9 @@
 /**
  * client 装配路径冒烟：在 node 里用桩 ctx 执行打包后的 lib/client.js 工厂，
  * 验证注册面（task 2.3「补 client 注册路径冒烟断言」）：
- *  1. apply 不抛错，三个文档渲染器按顺序注册（markdown / json / model3d）
+ *  1. apply 不抛错，三个文档渲染器按顺序注册（markdown / json / model3d）；
+ *     files 页型不再接管（只注册 bookmarks），共享菜单贡献 file/directory 两笔
+ *     + contextMenu.icon keyed 图标
  *  2. model3d definition 形状正确（extension 优先级、loading:'renderer'、二进制后缀子集、title 函数）
  *  3. 渲染器体与工具栏挂到正确的键控槽（key = 渲染器 id；工具栏只有 model3d）
  *  4. 会话内模型快捷入口（turnTail 模型条 / deliverables.file.actions 动作）的
@@ -79,18 +81,21 @@ const moduleExports = factory((specifier) => {
   throw new Error(`unexpected require("${specifier}") in lib/client.js`);
 });
 assert(typeof moduleExports.apply === "function", "bundle 导出 apply");
-for (const service of ["documentPreviews", "slots", "locale", "sidebarRightTabs", "sidebarRight", "remote", "remote.workspaceFiles"]) {
+for (const service of ["documentPreviews", "slots", "locale", "sidebarRightTabs", "sidebarRight", "remote", "remote:workspaceFiles", "remote:desktopFiles", "contextMenus"]) {
   assert(moduleExports.inject.includes(service), `inject 声明包含 ${service}`);
 }
+assert(!moduleExports.inject.includes("remote.workspaceFiles"), "inject 不再声明旧点号关联键 remote.workspaceFiles");
 for (const service of ["slots", "locale", "sessions", "layout"]) {
   assert(moduleExports.inject.includes(service), `Cordis inject 保留服务键 ${service}`);
 }
 const rootPkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-eq(rootPkg.engines?.dsh, "^0.3.0-rc.2", "package.json engines.dsh 版本门禁");
+eq(rootPkg.engines?.dsh, "^0.4.0-rc.1", "package.json engines.dsh 版本门禁");
 const declaredPackages = rootPkg.dsh?.client?.inject ?? [];
 for (const pkg of [
   "@deepseek-ai/dsh-api-workspace-files",
   "@deepseek-ai/dsh-api-remotes",
+  "@deepseek-ai/dsh-client-ui-context-menu",
+  "@deepseek-ai/dsh-client-ui-conversation",
   "@deepseek-ai/dsh-client-ui-sidebar-right",
   "@deepseek-ai/dsh-client-ui-sidebar-documentpreview"
 ]) {
@@ -109,6 +114,8 @@ function makeCtx({ withPreviews = true } = {}) {
     slotInjects: [],
     dictionaries: new Map(),
     rightbar: null,
+    menuContributions: [],
+    menuNotifies: [],
     disposers: []
   };
   const ctx = {
@@ -141,8 +148,23 @@ function makeCtx({ withPreviews = true } = {}) {
     sidebarRightTabs: { register: (definition) => { record.slotRegistrations.push({ entry: { name: "sidebarRightTabs", key: definition.id }, definition }); return () => {}; } },
     sidebarRight: {},
     layout: { panels: { setRightbar: (px) => { record.rightbar = px; } } },
-    sessions: {},
-    remote: { workspaceFiles: { list: () => [], stat: () => {}, readBytes: () => {}, read: () => {} } }
+    sessions: {
+      list: { getSnapshot: () => ({ byId: { s1: { cwd: "C:/w" } } }) }
+    },
+    contextMenus: {
+      register: (contribution) => {
+        record.menuContributions.push(contribution);
+        return () => {};
+      },
+      notify: (text, success) => record.menuNotifies.push({ text, success })
+    },
+    remote: {
+      workspaceFiles: { list: () => [], stat: () => {}, readBytes: () => {}, read: () => {} },
+      desktopFiles: {
+        canOpen: async () => ({ ok: true, value: true }),
+        open: async () => ({ ok: true, value: { opened: true } })
+      }
+    }
   };
   if (withPreviews) ctx.documentPreviews = { register: (definition) => { record.definitions.push(definition); return () => {}; } };
   return { ctx, record };
@@ -203,6 +225,46 @@ function run(ctx) {
   assert(record.slotInjects.includes("deliverables.file.actions"), "卡片动作经 inject 声明");
 
   eq(record.rightbar, 300, "右栏默认宽度预置 300");
+
+  /* 页型：files 让位官方，只注册 bookmarks */
+  const tabDefinitions = record.slotRegistrations.filter((registration) => registration.entry.name === "sidebarRightTabs");
+  eq(tabDefinitions.length, 1, "只注册一个右侧栏页型（files 不再接管）");
+  eq(tabDefinitions[0].definition.kind, "bookmarks", "唯一注册的页型是 bookmarks");
+  const paneBodies = record.slotRegistrations.filter((registration) => registration.entry.name === "sidebar.right.pane.tab");
+  eq(paneBodies.map((registration) => registration.entry.key).join(","), "dsh-v-explorer/bookmarks", "pane tab 体只挂 bookmarks");
+  const paneTitles = record.slotRegistrations.filter((registration) => registration.entry.name === "sidebar.right.pane.tab.title");
+  eq(paneTitles.map((registration) => registration.entry.key).join(","), "dsh-v-explorer/bookmarks", "pane tab title 只挂 bookmarks");
+
+  /* contextMenus：两笔贡献（file / directory），同前缀不同 target，排官方 reference 之前 */
+  eq(record.menuContributions.length, 2, "contextMenus 两笔贡献");
+  eq(record.menuContributions.map((c) => c.target).join(","), "file,directory", "贡献目标分别为 file / directory");
+  eq(record.menuContributions.map((c) => c.id).join(","), "dsh-v-explorer.file,dsh-v-explorer.directory", "贡献 id 稳定");
+  for (const contribution of record.menuContributions) {
+    eq(contribution.order, 200, "贡献 order 排在官方 reference(300) 之前");
+    const observed = contribution.observe({ sessionId: "s1", path: "x" });
+    assert(Array.isArray(observed) && observed.length === 1, "observe 返回书签快照数据源");
+    assert(typeof observed[0].subscribe === "function" && typeof observed[0].getSnapshot === "function", "observe 数据源是 ObservableSnapshot 形态");
+  }
+  const fileContribution = record.menuContributions.find((c) => c.target === "file");
+  const directoryContribution = record.menuContributions.find((c) => c.target === "directory");
+  const idsOf = (actions) => actions.map((action) => action.id).join(",");
+  eq(idsOf(await fileContribution.resolve({ sessionId: "s1", path: "pages/index.html" })), "openDir,copyPath,browse,bookmark", "file HTML 动作集（无纯文件插入）");
+  eq(idsOf(await fileContribution.resolve({ sessionId: "s1", path: "tools/build.bat" })), "openDir,copyPath,launch,bookmark", "file bat 动作集含启动");
+  eq(idsOf(await fileContribution.resolve({ sessionId: "s1", path: "README.md" })), "openDir,copyPath,bookmark", "file 普通动作集");
+  eq(idsOf(await fileContribution.resolve({ sessionId: "s1", path: ".env" })), "openDir,copyPath", "file 隐藏段无书签条目");
+  eq(idsOf(await directoryContribution.resolve({ sessionId: "s1", path: "src/utils" })), "openDir,copyPath,insertToChat,bookmark", "directory 动作集含插入到会话");
+  eq(idsOf(await directoryContribution.resolve({ sessionId: "s1", path: ".dsh-v-explorer" })), "openDir,copyPath,insertToChat", "directory 隐藏段无书签条目");
+  assert(
+    (await fileContribution.resolve({ sessionId: "s1", path: "a.txt" })).every((action) => typeof action.run === "function" && typeof action.failureLabel === "string"),
+    "解析出的动作带 run 与本地化 failureLabel"
+  );
+
+  /* contextMenu.icon keyed slot：7 个插件图标 */
+  const menuIcons = record.slotRegistrations.filter((registration) => registration.entry.name === "contextMenu.icon");
+  eq(menuIcons.length, 7, "注册 7 个 contextMenu.icon keyed 图标");
+  assert(menuIcons.every((registration) => registration.entry.key.startsWith("dsh-v-explorer.menu.")), "图标 key 带插件前缀");
+  assert(new Set(menuIcons.map((registration) => registration.entry.key)).size === 7, "图标 key 不重复");
+  assert(menuIcons.every((registration) => typeof registration.component === "function"), "图标组件均为函数");
   const dictionaries = record.dictionaries.get("dsh-v-explorer");
   assert(dictionaries !== undefined, "locale 字典已注册");
   assert(typeof dictionaries.zh["mp.title"] === "string" && dictionaries.zh["mp.title"] !== "", "zh 含 mp.title");
@@ -228,6 +290,7 @@ function run(ctx) {
   eq(record.slotRegistrations.filter((registration) => registration.entry.name === "deliverables.file.actions").length, 0, "3D 未就位时不注册交付卡片动作");
   assert(record.slotRegistrations.some((registration) => registration.entry.name === "conversation.input.dock"), "其余槽位照常注册（chip 条）");
   assert(record.slotInjects.includes("shell.overlay"), "其余槽位照常注册（overlay）");
+  eq(record.menuContributions.length, 2, "文档渲染器缺席不影响 contextMenus 贡献注册");
 }
 
 console.log("\nALL CLIENT-APPLY SMOKE TESTS PASSED");

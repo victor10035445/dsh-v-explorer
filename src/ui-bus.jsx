@@ -9,7 +9,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { apiPost, copyText } from "./api.mjs";
 import { appendToDraft } from "./input-facade.mjs";
-import { placeMenu } from "./menu-placement.mjs";
+import { placeMenu } from "./overlay-placement.mjs";
 import { onScreenSessionId } from "./on-screen-session.mjs";
 import { INLINE_SNIPPET_MAX_CHARS, buildRefToken } from "./ref-shared.mjs";
 
@@ -240,7 +240,7 @@ export function installConversationSelection(ctx, ctxRef, t) {
       if (!text.trim()) return;
       const target = e.target instanceof Element ? e.target : null;
       if (!target) return;
-      if (target.closest(".dve-selMenu") || target.closest(".dve-menu") || target.closest("[data-composer-input], textarea, input")) return;
+      if (target.closest(".dve-selMenu") || target.closest("[data-composer-input], textarea, input")) return;
       const scroll = document.querySelector("[data-conversation-scroll]");
       if (!scroll || !scroll.contains(target)) return;
       e.preventDefault();

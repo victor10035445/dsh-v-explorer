@@ -1,6 +1,6 @@
 /**
  * services.mjs — apply 装配期的单例容器（组件层从这里取跨模块依赖）。
- * 树身/书签 tab 与右键菜单动作层共享：变更流枢纽、locale 字典、动作层、
+ * 书签 tab 与官方共享菜单贡献共享：变更流枢纽、locale 字典、动作层、
  * 客户端 ctx 引用、registry 探测结果（降级形态判定）。
  */
 export const services = {
@@ -8,7 +8,7 @@ export const services = {
   hub: null,
   /** locale t 函数（ctx.locale.bind(NS) 产物）。 */
   t: null,
-  /** createRowActions(t) 动作层。 */
+  /** createMenuActions(t, notify) 动作层（共享菜单贡献 / 书签降级菜单用）。 */
   actions: null,
   /** 客户端根 ctx（apply 写入）。 */
   ctxRef: { current: null },

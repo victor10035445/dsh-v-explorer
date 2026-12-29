@@ -36,6 +36,8 @@ import {
   remoteFailureError
 } from "./model-preview-shared.mjs";
 import { MODEL_VIEW_EMPTY, modelViewBus } from "./model-view-bus.mjs";
+import { isAbsoluteWorkspacePath, joinWorkspacePath } from "./workspace-path.mjs";
+import { sessionCwdOf } from "./session-cwd.mjs";
 
 export { MODEL_EXTENSIONS, modelPreviewDefinition };
 
@@ -234,11 +236,16 @@ export function ModelPreviewBody({ resourceAddress, content, useTabInfo, t, addR
         if (!parsed) throw new ModelLoadError("address", "resource address is not a session file address");
         if (!isModelExtension(extension)) throw new ModelLoadError("parse", `unsupported suffix "${extension}"`);
         if (!remote) throw new ModelLoadError("remote", "workspaceFiles remote is unavailable");
+        const cwd = sessionCwdOf(services.ctxRef.current, parsed.sessionId);
+        const mainPath = joinWorkspacePath(cwd, parsed.path);
+        if (!isAbsoluteWorkspacePath(mainPath)) {
+          throw new ModelLoadError("address", "model path could not be resolved to an absolute path");
+        }
 
         const read = await readModelBytes({
           remote,
           sessionId: parsed.sessionId,
-          path: parsed.path,
+          path: mainPath,
           limit,
           signal: controller.signal,
           onProgress: (progress) => {
@@ -255,10 +262,13 @@ export function ModelPreviewBody({ resourceAddress, content, useTabInfo, t, addR
           signal: controller.signal,
           onDependency: (absolutePath) => addResource?.(dependencyAddress(parsed.sessionId, absolutePath)),
           readDependency: async (relativePath) => {
+            /* 0.4.0-rc.1 官方例外：相对依赖目标可走 readBytes 的相对 path，
+               但 options.baseFile 必须为主文件的绝对路径；此分支不经
+               workspaceLocation（helper 只接受绝对 path）。 */
             const result = await remote.readBytes(
               parsed.sessionId,
-              relativePath,
-              { baseFile: parsed.path },
+              { path: relativePath },
+              { baseFile: mainPath },
               controller.signal
             );
             if (!result?.ok) throw remoteFailureError(result?.error);

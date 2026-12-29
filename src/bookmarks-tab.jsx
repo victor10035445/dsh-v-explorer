@@ -5,24 +5,27 @@
  * files 10 之后）；体挂 sidebar.right.pane.tab，title 挂 ...title 座。
  * ≥2 个页型时默认页为 Guide——官方规则，已接受（proposal）。
  *
- * 行为：会话作用域书签列表（bookmarkRepo，本 tab 与 files 树身共享）；
+ * 行为：会话作用域书签列表（bookmarkRepo，与官方树行的 contextMenus 贡献共享）；
  * 每个书签是子树的虚拟根，懒加载与展开状态按 absPath 独立；文件书签点击
  * openResource 进官方预览；目录书签点击展开；失效书签保留并删除线标记
  * （exists:false，重验即自动摘标）。
- * 变更同步（与 files 树身同一节奏、同一 changes-sync 编排）：ready/change 帧
+ * 行级右键：经官方全局注入的 `useContextMenu`/`getTriggerProps` 接入共享菜单
+ * （file/directory 目标，动作由 context-menu-actions.mjs 贡献提供）；若注入面
+ * 不可达（旧宿主 / 非官方 slot 作用域），按规格降级为仅含「移除书签」的极简
+ * 自绘菜单（复挂到 shell.overlay 的 uiBus 框选菜单宿主）。
+ * 变更同步（书签专用 changes-sync 编排；官方 files 树自带刷新不参与）：ready/change 帧
  * → absent 立即摘除 + 500ms 去抖（重验书签集 /bookmarks + 静默重拉全部展开的
  * 书签子目录层——盘面更新原位呈现，不闪 loading）；focus/可见性过渡/tab 显隐
  * 兜底直连；展开命中缓存层时静默重拉（收起期间的变更不滞留）。
  */
 import { useEffect, useSyncExternalStore, useRef } from "react";
-import { buildRowMenuItems, RowMenu, useRowMenu } from "./row-menu.jsx";
 import { bookmarkRepo } from "./bookmark-repo.mjs";
 import { services } from "./services.mjs";
-import { fileAddressFor, joinWorkspacePath } from "./workspace-path.mjs";
-import { hasHiddenSegment, relFromAbs, rowKinds } from "./tree-utils.mjs";
+import { fileAddressFor, joinWorkspacePath, workspaceLocation } from "./workspace-path.mjs";
+import { relFromAbs } from "./tree-utils.mjs";
 import { BOOKMARKS_TAB_ID, bookmarksTabDefinition } from "./tab-definitions.mjs";
 import { createChangeSync, pruneAbsentEntry } from "./changes-sync.mjs";
-import { failureLine } from "./files-tab.jsx";
+import { uiBus } from "./ui-bus.jsx";
 
 export { BOOKMARKS_TAB_ID, bookmarksTabDefinition };
 
@@ -37,7 +40,7 @@ export function GuideBookmarkGlyph({ size, className }) {
   );
 }
 
-/* 展开状态/子目录层级：模块级按 tabId 存活（files 同款）。 */
+/* 展开状态/子目录层级：模块级按 tabId 存活（tab 关闭 signal abort 即丢弃）。 */
 const bmModels = new Map();
 
 function bmModelFor(tabId, signal) {
@@ -71,7 +74,7 @@ function bookmarkGlyph() {
   return '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 2.8h8a.8.8 0 0 1 .8.8v10.1L8 10.9l-4.8 2.8V3.6a.8.8 0 0 1 .8-.8z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
 }
 
-export function BookmarksTabBody({ useTabInfo, sessionId, useSessions, t }) {
+export function BookmarksTabBody({ useTabInfo, sessionId, useSessions, t, useContextMenu }) {
   const { tab } = useTabInfo();
   const cwd = typeof useSessions === "function" ? useSessions((sessions) => sessions.byId[sessionId]?.cwd) : undefined;
   const model = bmModelFor(tab.id, tab.signal);
@@ -85,7 +88,9 @@ export function BookmarksTabBody({ useTabInfo, sessionId, useSessions, t }) {
   );
   /* 书签列表（会话作用域；identity 稳定，仅在变化时更新）。 */
   const bookmarks = useSyncExternalStore(bookmarkRepo.subscribe, () => bookmarkRepo.getSnapshot(sessionId), () => bookmarkRepo.getSnapshot(sessionId));
-  const [menu, openMenu] = useRowMenu();
+  /* 官方共享菜单手势（provideRoot 注入 GlobalStandardProps；slot 组件自动获得）。 */
+  const menuBindings = typeof useContextMenu === "function" ? useContextMenu() : undefined;
+  const getTriggerProps = menuBindings?.getTriggerProps;
   const generationsRef = useRef(new Map());
   const visible = tab.visible !== false;
   const active = sessionId !== undefined && visible;
@@ -101,7 +106,7 @@ export function BookmarksTabBody({ useTabInfo, sessionId, useSessions, t }) {
       bmBump(model);
     }
     services.ctxRef.current?.remote?.workspaceFiles
-      ?.list(sessionId, abs, tab.signal)
+      ?.list(sessionId, workspaceLocation(abs), tab.signal)
       .then((result) => {
         if (generations.get(abs) !== generation) return;
         if (result?.ok) {
@@ -148,7 +153,7 @@ export function BookmarksTabBody({ useTabInfo, sessionId, useSessions, t }) {
   }, [sessionId, visible, cwd]);
 
   /* 变更流：ready/change → absent 立即摘除 + 500ms 去抖（重验书签集 + 静默重拉
-     全部展开的书签子目录层；编排在 changes-sync 共用模块，files 树身同款）。 */
+     全部展开的书签子目录层；书签专用编排）。 */
   useEffect(() => {
     if (!active || !services.hub) return undefined;
     const sync = createChangeSync({
@@ -208,14 +213,35 @@ export function BookmarksTabBody({ useTabInfo, sessionId, useSessions, t }) {
     }
   };
 
-  const rowMenu = (abs, bookmarked, isDir) => (e) => {
-    e.preventDefault();
-    const rel = relFromAbs(cwd, abs);
-    const items = buildRowMenuItems(
-      { t, sessionId, rel, isDir, kinds: rowKinds(abs) },
-      { bookmarked, actions: services.actions }
-    );
-    openMenu(items, e.clientX, e.clientY);
+  /**
+   * 行的官方共享菜单手势：原始 rel 路径 + file/directory 目标。
+   * provideRoot 不可达时降级：仅已收藏行提供「移除书签」极简自绘菜单。
+   */
+  const triggerPropsFor = (rel, isDir, bookmarked) => {
+    if (typeof getTriggerProps === "function") {
+      try {
+        return getTriggerProps({ kind: isDir ? "directory" : "file", value: { sessionId, path: rel } });
+      } catch {
+        return {};
+      }
+    }
+    if (!bookmarked) return {};
+    return {
+      tabIndex: 0,
+      onContextMenu: (e) => {
+        e.preventDefault();
+        uiBus.openSelectionMenu({
+          x: e.clientX,
+          y: e.clientY,
+          items: [
+            {
+              label: t("menu.removeBookmark"),
+              onClick: () => services.actions?.toggleBookmark(sessionId, rel, true)
+            }
+          ]
+        });
+      }
+    };
   };
 
   const list = bookmarks ?? [];
@@ -242,33 +268,32 @@ export function BookmarksTabBody({ useTabInfo, sessionId, useSessions, t }) {
                 t={t}
                 onToggle={toggleDir}
                 onOpen={openFile}
-                onMenu={rowMenu}
+                triggerPropsFor={triggerPropsFor}
                 loadDir={loadDir}
               />
             ))}
           </ul>
         )}
       </div>
-      <RowMenu items={menu?.items} x={menu?.x} y={menu?.y} onClose={() => openMenu(null)} />
     </div>
   );
 }
 
 /** 书签根行（虚拟子树根）：失效保留 + 删除线；目录可展开；文件点击进预览。 */
-function BookmarkRootRow({ bookmark, cwd, model, sessionId, t, onToggle, onOpen, onMenu, loadDir }) {
+function BookmarkRootRow({ bookmark, cwd, model, sessionId, t, onToggle, onOpen, triggerPropsFor, loadDir }) {
   const abs = joinWorkspacePath(cwd, bookmark.path);
   const isDir = bookmark.isDir === true;
   const invalid = bookmark.exists === false;
   const open = isDir && model.expanded.has(abs);
   const childLevel = isDir && open ? model.levels.get(abs) : null;
-  const bookmarked = !hasHiddenSegment(bookmark.path);
+  const triggerProps = triggerPropsFor(bookmark.path, isDir, bookmarkRepo.has(sessionId, bookmark.path));
   return (
     <li className="dve-rowWrap">
       <div
         className={"dve-row" + (invalid ? " dve-rowInvalid" : "")}
         style={{ paddingLeft: 8 }}
         onClick={() => (invalid ? undefined : isDir ? onToggle(abs) : onOpen(abs))}
-        onContextMenu={onMenu(abs, bookmarked && bookmarkRepo.has(sessionId, bookmark.path), isDir)}
+        {...triggerProps}
         title={bookmark.path}
       >
         <span className="dve-caret">{isDir ? <span className="dve-glyph" dangerouslySetInnerHTML={{ __html: filesCaret(open) }} /> : null}</span>
@@ -277,13 +302,13 @@ function BookmarkRootRow({ bookmark, cwd, model, sessionId, t, onToggle, onOpen,
         {invalid && <span className="dve-badge">{t("bm.gone")}</span>}
       </div>
       {isDir && open && (
-        <BookmarkChildLevel model={model} level={childLevel} abs={abs} depth={1} t={t} sessionId={sessionId} onToggle={onToggle} onOpen={onOpen} onMenu={onMenu} cwd={cwd} />
+        <BookmarkChildLevel model={model} level={childLevel} abs={abs} depth={1} t={t} sessionId={sessionId} onToggle={onToggle} onOpen={onOpen} triggerPropsFor={triggerPropsFor} cwd={cwd} />
       )}
     </li>
   );
 }
 
-function BookmarkChildLevel({ model, level, abs, depth, t, sessionId, onToggle, onOpen, onMenu, cwd }) {
+function BookmarkChildLevel({ model, level, abs, depth, t, sessionId, onToggle, onOpen, triggerPropsFor, cwd }) {
   if (!level || level.status === "loading") {
     return (
       <div className="dve-muted dve-pad" style={{ paddingLeft: 8 + depth * 16 }}>
@@ -311,13 +336,14 @@ function BookmarkChildLevel({ model, level, abs, depth, t, sessionId, onToggle, 
         const isDir = entry.type === "directory";
         const open = isDir && model.expanded.has(entry.abs);
         const rel = relFromAbs(cwd, entry.abs);
+        const triggerProps = triggerPropsFor(rel, isDir, bookmarkRepo.has(sessionId, rel));
         return (
           <li className="dve-rowWrap" key={entry.abs}>
             <div
               className="dve-row"
               style={{ paddingLeft: 8 + depth * 16 }}
               onClick={() => (isDir ? onToggle(entry.abs) : onOpen(entry.abs))}
-              onContextMenu={onMenu(entry.abs, bookmarkRepo.has(sessionId, rel), isDir)}
+              {...triggerProps}
               title={rel}
             >
               <span className="dve-caret">{isDir ? <span className="dve-glyph" dangerouslySetInnerHTML={{ __html: filesCaret(open) }} /> : null}</span>
@@ -325,7 +351,7 @@ function BookmarkChildLevel({ model, level, abs, depth, t, sessionId, onToggle, 
               <span className="dve-rowName">{entry.name}</span>
             </div>
             {isDir && open && (
-              <BookmarkChildLevel model={model} level={model.levels.get(entry.abs)} abs={entry.abs} depth={depth + 1} t={t} sessionId={sessionId} onToggle={onToggle} onOpen={onOpen} onMenu={onMenu} cwd={cwd} />
+              <BookmarkChildLevel model={model} level={model.levels.get(entry.abs)} abs={entry.abs} depth={depth + 1} t={t} sessionId={sessionId} onToggle={onToggle} onOpen={onOpen} triggerPropsFor={triggerPropsFor} cwd={cwd} />
             )}
           </li>
         );
@@ -334,11 +360,25 @@ function BookmarkChildLevel({ model, level, abs, depth, t, sessionId, onToggle, 
   );
 }
 
-/** 子层目录/文件符（files-tab 的字形不跨模块公开——本地重画一份）。 */
+/** 子层目录/文件符。 */
 function filesCaret(open) {
   return '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="' + (open ? "M5 4l4.5 4L5 12" : "M4.5 6.2L8.5 10l4-3.8") + '" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 }
 
 function filesFile() {
   return '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 2.2h5.2L12.8 6v7.8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9.2 2.4V6h3.4" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+}
+
+/** 失败行文案（对齐官方失败码语义；书签子树读取错误用）。 */
+export function failureLine(t, failure) {
+  switch (failure?.code) {
+    case "workspace-file/not-found":
+      return t("files.errNotFound");
+    case "workspace-file/outside-workspace":
+      return t("files.errOutside");
+    case "workspace-file/not-directory":
+      return t("files.errNotDir");
+    default:
+      return t("files.errUnavailable").replace("{message}", String(failure?.message ?? ""));
+  }
 }

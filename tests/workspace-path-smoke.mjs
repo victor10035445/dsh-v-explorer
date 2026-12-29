@@ -10,7 +10,8 @@ import {
   pathPartsOf,
   isAbsoluteWorkspacePath,
   isWindowsStylePath,
-  joinWorkspacePath
+  joinWorkspacePath,
+  workspaceLocation
 } from "../src/workspace-path.mjs";
 
 const assert = (cond, message) => {
@@ -32,9 +33,9 @@ eq(
 eq(sessionFileAddress("s", "C:\\repo\\x.md"), "dsh-resource://file/session/s/C:/repo/x.md", "盘符冒号保留、反斜杠归一");
 eq(sessionFileAddress("s", "./a.md"), "dsh-resource://file/session/s/a.md", "./ 前缀剥离");
 
-/* fileAddressFor：cwd 内绝对路径折叠为相对形态 */
-eq(fileAddressFor("s", "C:\\repo", "C:\\repo\\src\\a.md"), "dsh-resource://file/session/s/src/a.md", "cwd 内绝对→相对");
-eq(fileAddressFor("s", "C:\\repo", "src/a.md"), "dsh-resource://file/session/s/src/a.md", "相对直构");
+/* fileAddressFor：0.4.0-rc.1 起（对齐官方 resolveWorkspacePath）保留/解析为绝对地址 */
+eq(fileAddressFor("s", "C:\\repo", "C:\\repo\\src\\a.md"), "dsh-resource://file/session/s/C:/repo/src/a.md", "cwd 内绝对路径保留绝对");
+eq(fileAddressFor("s", "C:\\repo", "src/a.md"), "dsh-resource://file/session/s/C:/repo/src/a.md", "相对路径经 cwd 解析为绝对");
 eq(fileAddressFor("s", "C:\\repo", "C:\\other\\x.md"), "dsh-resource://file/session/s/C:/other/x.md", "cwd 外绝对保留绝对");
 eq(fileAddressFor("s", undefined, "a.md"), "dsh-resource://file/session/s/a.md", "cwd 缺失时相对可用");
 
@@ -53,5 +54,19 @@ eq(isAbsoluteWorkspacePath("C:\\x"), true, "盘符绝对");
 eq(isAbsoluteWorkspacePath("src/x"), false, "相对");
 eq(isWindowsStylePath("\\\\srv\\share"), true, "UNC");
 eq(FILE_ADDRESS_PREFIX, "dsh-resource://file/", "前缀常量");
+
+/* workspaceLocation：WorkspaceLocation（省略 hostId = 本机）与绝对路径断言 */
+eq(JSON.stringify(workspaceLocation("C:/repo/a.md")), JSON.stringify({ path: "C:/repo/a.md" }), "Windows 盘符绝对路径");
+eq(JSON.stringify(workspaceLocation("/repo/a.md")), JSON.stringify({ path: "/repo/a.md" }), "POSIX 绝对路径");
+eq(Object.keys(workspaceLocation("C:/repo")).join(","), "path", "不附加 hostId");
+for (const [value, label] of [["src/a.md", "相对路径"], ["./a.md", "./ 相对路径"], ["~/.cache/a.md", "~ 前缀"], [undefined, "undefined"], [42, "非字符串"]]) {
+  let threw = false;
+  try {
+    workspaceLocation(value);
+  } catch (error) {
+    threw = error instanceof TypeError;
+  }
+  eq(threw, true, `${label} 必须抛 TypeError`);
+}
 
 console.log("\nALL WORKSPACE-PATH SMOKE TESTS PASSED");

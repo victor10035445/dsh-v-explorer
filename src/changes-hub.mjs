@@ -4,12 +4,14 @@
  * 官方 ChangeFeed 是 resource provider 私有的客户端级单例（provider.d.ts：
  * "One ChangeFeed serves every open file of the Client"），其 per-file follow()
  * 面不对插件开放——插件经生成 Remote 自建托管流（design D3）。约束：
- *  - 0.3.0-rc.2 起 changes 为按目录 watch 的三参形态：`changes(sessionId, watchPath,
- *    signal)`；宿主目录 watch 只观察直接子项，根 watch 不递归（third V-A2 实测）。
+ *  - 0.4.0-rc.1 起 changes 为按目录 watch 的 WorkspaceLocation 形态：
+ *    `changes(sessionId, { path: watchPath }, signal)`，第二参经共享 workspaceLocation
+ *    helper 构造；宿主目录 watch 只观察直接子项，根 watch 不递归（third V-A2 实测）。
  *  - 因此本 hub 做「根流 + 展开目录流」多目录聚合：会话 cwd 一条根流；当前已展开
- *    目录（files 树身与书签 tab 经 `setExpandedDirs(sessionId, owner, dirs)` 发布）
- *    各一条目录流。owner 之间取并集，同一目录只保留一条流；根路径与展开集合重合
- *    时只留根流。目录流随 owner 撤销/收起即时释放。
+ *    目录（书签 tab 经 `setExpandedDirs(sessionId, owner, dirs)` 发布）各一条目录
+ *    流。书签 tab 是唯一 owner 面（files 树已让位官方，官方树自带刷新不参与本
+ *    hub）；每个书签 tab 一个 owner，owner 之间取并集，同一目录只保留一条流；
+ *    根路径与展开集合重合时只留根流。目录流随 owner 撤销/收起即时释放。
  *  - `follow(sessionId, handler)` 对外接口保持不变：所有流帧分发给该会话的全部
  *    follower；最后一个 follower 离开即 dispose 根流与全部目录流。
  *  - `setExpandedDirs` 只影响已有 follower 的会话（无订阅者时不建流）；每个 tab
@@ -19,6 +21,8 @@
  *  - 每条流独立重启：RemoteStream 自带跨代重连，循环退出仅发生在 dispose/致命
  *    错误——后者短暂延迟后重建一次（2s，防雪崩）；归零或不再需要的流立即释放。
  */
+import { workspaceLocation } from "./workspace-path.mjs";
+
 const RESTART_DELAY_MS = 2000;
 
 export function createChangesHub(getRemote, getCwd) {
@@ -47,7 +51,7 @@ export function createChangesHub(getRemote, getCwd) {
     if (!remote) throw new Error("remote service unavailable");
     return remote.$stream({
       name: `dsh-v-explorer changes of ${sessionId} (${watchPath})`,
-      open: (signal) => remote.workspaceFiles.changes(sessionId, watchPath, signal),
+      open: (signal) => remote.workspaceFiles.changes(sessionId, workspaceLocation(watchPath), signal),
       ended: () => new Error(`dsh-v-explorer changes of ${sessionId} (${watchPath}) ended`)
     });
   }
@@ -206,8 +210,9 @@ export function createChangesHub(getRemote, getCwd) {
       };
     },
     /**
-     * 发布某个 owner（files/bookmarks tab）当前展开的目录集合。
-     * 同一会话可多个 owner：目录流按并集订阅；空集合即撤销该 owner 的全部目录流。
+     * 发布某个 owner（书签 tab：`${tab.id}:bookmarks`）当前展开的目录集合。
+     * 同一会话可多个书签 tab owner：目录流按并集订阅；空集合即撤销该 owner 的
+     * 全部目录流（files 树让位官方后不再有 files 侧发布点）。
      * 无 follower 的会话没有 entry，调用为 no-op（等 follow 建立订阅后再发布）。
      */
     setExpandedDirs(sessionId, owner, dirs) {

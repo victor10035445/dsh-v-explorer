@@ -1,10 +1,10 @@
 /**
- * chip-read 冒烟测试（引用 chip 读取对齐 0.3.0-rc.2 workspaceFiles Remote 形态）：
+ * chip-read 冒烟测试（引用 chip 读取对齐 0.4.0-rc.1 workspaceFiles WorkspaceLocation 形态）：
  *  1. readRange 首选 `{offset, limit}` + signal（1 基 offset）并在行窗被遵守时保持行为
  *  2. limit 被忽略（返回行数 > 请求 limit）→ 原地截行，不重发
  *  3. 首选失败/抛错 → 回退 `{offset}` 读段截行 + 首窗字节上限守护（按行边界截断并标记）
  *  4. 双失败 → 错误传播；行越界 → workspace-file/line-out-of-range；中止不触发回退
- *  5. isDirectory 的 stat 三参 + signal，目录判定（not-regular-file + details.kind）
+ *  5. isDirectory 的 stat(sessionId, { path }, signal)，目录判定（not-regular-file + details.kind）
  *
  * 运行：node tests/chip-read-smoke.mjs
  */
@@ -46,7 +46,7 @@ const okPage = (text, lines, eof = true) => ({ ok: true, value: { text, lines, e
   const result = await readRange({ remote, sessionId: SESSION, cwd: CWD, rel: REL, start: { line: 2 }, end: { line: 3 }, signal });
   eq(calls.length, 1, "首选一次 read");
   eq(calls[0][0], SESSION, "read 首参 sessionId");
-  eq(calls[0][1], ABS, "read 第二参绝对路径");
+  eq(JSON.stringify(calls[0][1]), JSON.stringify({ path: ABS }), "read 第二参为 WorkspaceLocation { path: 绝对路径 }");
   eq(JSON.stringify(calls[0][2]), JSON.stringify({ offset: 2, limit: 2 }), "read 第三参 1 基 {offset, limit}");
   eq(calls[0][3], signal, "read 第四参 signal");
   eq(JSON.stringify(result.lines), JSON.stringify([{ n: 2, t: "l2" }, { n: 3, t: "l3" }]), "行窗按目标区间返回");
@@ -191,7 +191,7 @@ const okPage = (text, lines, eof = true) => ({ ok: true, value: { text, lines, e
   assert(isAbortError(abortedDuring), "AbortError 原样传播");
 }
 
-/* 5. 行集/字节工具 + isDirectory 三参 stat */
+/* 5. 行集/字节工具 + isDirectory WorkspaceLocation stat */
 {
   eq(rangeLinesOf("", { line: 1 }, { line: 1 }, 0).length, 0, "lines=0 不造空行");
   eq(rangeLinesOf("", { line: 1 }, { line: 1 }, 1).length, 1, "一个空行页可区分");
@@ -216,7 +216,7 @@ const okPage = (text, lines, eof = true) => ({ ok: true, value: { text, lines, e
   );
   eq(statCalls.length, 1, "目录判定调用 stat");
   eq(statCalls[0][0], SESSION, "stat 首参 sessionId");
-  eq(statCalls[0][1], joinWorkspacePath(CWD, "src"), "stat 第二参绝对路径");
+  eq(JSON.stringify(statCalls[0][1]), JSON.stringify({ path: joinWorkspacePath(CWD, "src") }), "stat 第二参为 WorkspaceLocation { path: 绝对路径 }");
   eq(statCalls[0][2], signal, "stat 第三参 signal");
   eq(statCalls[0].length, 3, "stat 恰三参");
 

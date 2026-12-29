@@ -1,7 +1,7 @@
 /**
  * live-changes-probe.mjs — V-A1/V-A2 真机变更流探针（third-explorer-live-verification 任务 1.3）。
  *
- * 在已打开 DSH 0.3.0-rc.2 页面的浏览器里（经 CDP 复用页面同源 cookie）通过
+ * 在已打开 DSH 0.4.0-rc.1 页面的浏览器里（经 CDP 复用页面同源 cookie）通过
  * `/api/remote.mux` 打开一条 workspaceFiles/changes 流，等待 `ready` 帧后由
  * 本脚本在本地工作区写入测试文件，收集随后到达的帧并输出 JSON 证据。
  *
@@ -16,10 +16,12 @@
  *     --watch "C:\\path\\to\\workspace" \
  *     --writes "[{\"rel\":\"sub/new.txt\",\"mode\":\"create\"}]"
  *
- * --watch 传绝对路径或工作区相对路径均可（V-A1 两种形态对照）。
+ * --watch 必须为绝对路径（0.4.0-rc.1 起 changes 第二参为 WorkspaceLocation）。
  * --writes 省略时不做写入场景（仅验证流是否 ready）。
  * 写入模式：create（新建/覆盖）、append、delete。
  */
+import { workspaceLocation } from "../src/workspace-path.mjs";
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
@@ -43,6 +45,7 @@ if (!sessionId || !workspace || !watch) {
   console.error(USAGE);
   process.exit(2);
 }
+const location = workspaceLocation(watch);
 const { readFileSync } = await import("node:fs");
 const writes = args["writes-file"] !== undefined
   ? JSON.parse(readFileSync(args["writes-file"], "utf8"))
@@ -100,6 +103,7 @@ const startExpression = `(() => {
   window.__liveProbeSockets = window.__liveProbeSockets || {};
   const streamId = ${JSON.stringify(streamId)};
   const watchPath = ${JSON.stringify(watch)};
+  const location = ${JSON.stringify(location)};
   const sessionId = ${JSON.stringify(sessionId)};
   const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/remote.mux");
   const state = { frames: [], errors: [], closed: false, opened: false, watchPath };
@@ -123,7 +127,7 @@ const startExpression = `(() => {
         type: "open",
         streamId,
         endpoint: "workspaceFiles/changes",
-        payload: { args: { workspaceFileScopeId: sessionId, path: watchPath } }
+        payload: { args: { workspaceFileScopeId: sessionId, location } }
       }));
       resolve(state);
     };

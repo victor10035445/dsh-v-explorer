@@ -14,7 +14,7 @@
  *
  * 上限决策与路径安全规则都是纯函数，测试见 tests/model-preview-smoke.mjs。
  */
-import { sessionFileAddress } from "./workspace-path.mjs";
+import { sessionFileAddress, workspaceLocation } from "./workspace-path.mjs";
 
 /* ------------------------------------------------------------------ *
  * 常量（单一来源：two 提案复用同一组扩展名）
@@ -262,7 +262,7 @@ export function concatChunks(chunks, totalBytes) {
  * @param {object} options
  * @param {{stat: Function, readBytes: Function}} options.remote workspaceFiles Remote
  * @param {string} options.sessionId 根文件所在会话
- * @param {string} options.path 根文件路径（绝对或工作区相对）
+ * @param {string} options.path 根文件绝对路径（主文件 RPC 不带 baseFile 例外）
  * @param {number} options.limit 字节上限
  * @param {AbortSignal=} options.signal 取消信号（tab 关闭 / 新 revision）
  * @param {number=} options.chunkBytes 单窗字节数（默认 MODEL_CHUNK_BYTES，可被宿主上限下调）
@@ -280,6 +280,7 @@ export async function readModelBytes(options) {
     onProgress,
     chunkBytes = MODEL_CHUNK_BYTES
   } = options;
+  const location = workspaceLocation(path);
   const statFile = options.statFile ?? ((id, target, abort) => remote.stat(id, target, abort));
 
   const throwIfAborted = () => {
@@ -293,7 +294,7 @@ export async function readModelBytes(options) {
 
   let info = null;
   try {
-    const stat = await statFile(sessionId, path, signal);
+    const stat = await statFile(sessionId, location, signal);
     if (!stat?.ok) throw remoteFailureError(stat?.error);
     info = stat.value;
   } catch (error) {
@@ -322,7 +323,7 @@ export async function readModelBytes(options) {
     throwIfAborted();
     let result;
     try {
-      result = await remote.readBytes(sessionId, path, { range: { offset, length: chunk } }, signal);
+      result = await remote.readBytes(sessionId, location, { range: { offset, length: chunk } }, signal);
     } catch (error) {
       if (isAbortError(error) || signal?.aborted) throw error;
       throw new ModelLoadError("read", String(error?.message ?? error));

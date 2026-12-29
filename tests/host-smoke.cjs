@@ -2,21 +2,19 @@
  * dsh-v-explorer 宿主端冒烟测试（官方侧栏接管形态）：
  * 把 lib/index.js 的 execFile 换成桩后动态 import，用临时目录 + mock ctx
  * 驱动路由 handler，验证：
- *  1. 退役路由：/list 与 /file 一律 404（目录/读取由官方 workspaceFiles Remote 承担）
- *  2. open：路径逃逸 403（不真开 explorer）；未知会话 404
- *  3. open-browser：html → 200 + file:// URL（exec 已打桩，不会真开浏览器）；
- *     非 html / 目录 → 400；逃逸 → 403；不存在 → 404
- *  3b. launch：命令形态 start "" /D "<脚本目录>" "<脚本路径>"（Windows 200）、
+ *  1. 退役路由：/list 与 /file 一律 404（目录/读取由官方 workspaceFiles Remote 承担）；
+ *     自建 /open 与 /open-browser 一律 404（打开类动作已迁官方 desktopFiles）
+ *  2. launch：命令形态 start "" /D "<脚本目录>" "<脚本路径>"（Windows 200）、
  *     白名单（bat/cmd，大小写不敏感）与 .txt/.ps1 400、目录 400、含 % 路径 400、
  *     逃逸 403、未知会话 404、非 Windows 平台门控 400——拒绝路径一律不发起进程
- *  4. snapshot：选区物化到 .dsh-v-explorer/refs/（经 .git/info/exclude 隐身）、空内容 400、未知会话 404
- *  5. pre-step 摘录捕获：引用 token → 原消息后附加冻结摘录上下文；无引用零开销
+ *  3. snapshot：选区物化到 .dsh-v-explorer/refs/（经 .git/info/exclude 隐身）、空内容 400、未知会话 404
+ *  4. pre-step 摘录捕获：引用 token → 原消息后附加冻结摘录上下文；无引用零开销
  *     通过；注入消息不重复处理；逃逸路径降级为「未捕获」说明而不失败整轮
- *  6. events：SSE 握手（content-type/retry）；书签增删广播 bookmarks-changed；
+ *  5. events：SSE 握手（content-type/retry）；书签增删广播 bookmarks-changed；
  *     连接关闭后不再广播；未知会话 404（fs.watch / fs-changed 已退役）
- *  7. 持久层兜底：live store 查不到的会话（重启窗口期）从 sessionPersistence
+ *  6. 持久层兜底：live store 查不到的会话（重启窗口期）从 sessionPersistence
  *     快照 header 解析 cwd，/bookmarks 与 /events 都可用；两边都没有仍 404
- *  8. cordis 语义守卫：mock ctx 模拟 Context 代理——服务必须经插件 inject
+ *  7. cordis 语义守卫：mock ctx 模拟 Context 代理——服务必须经插件 inject
  *     声明才可取、未声明同步抛（漏声明 sessionPersistence 曾让兜底永不生效）
  */
 const fs = require("node:fs");
@@ -49,13 +47,12 @@ fs.mkdirSync(path.join(tmp, ".git", "info"), { recursive: true });
 
 /* ---------- 打补丁并动态加载 ---------- */
 const source = fs.readFileSync(path.join(__dirname, "..", "lib", "index.js"), "utf8");
-/* exec / execFile 桩：记录每条命令串（/launch 要断言 start 的参数形态——旧桩
-   丢弃参数，无法验证 /D 与脚本目录），并返回一个只响应 spawn 的假子进程
+/* exec 桩：记录每条命令串（/launch 要断言 start 的参数形态），并返回一个只响应 spawn 的假子进程
    （真实代码注册的是 "error" 监听，永不触发 → 走 800ms「已发起」路径）。
    `__dveExecFailNext` 置真时改为抛出 error 事件，用来验「进程无法发起 → 500」，
    即 spec 的「失败可感知、不出现假成功」。 */
 const patched = source.replace(
-  'import { exec, execFile } from "node:child_process";',
+  'import { exec } from "node:child_process";',
   [
     'globalThis.__dveExecCalls = [];',
     'const makeFake = (kind) => (cmd, opts, cb) => {',
@@ -67,8 +64,7 @@ const patched = source.replace(
     '    if (ev === "error" && failThis) setImmediate(fn);',
     '  } };',
     '};',
-    'const exec = makeFake("exec");',
-    'const execFile = makeFake("execFile");'
+    'const exec = makeFake("exec");'
   ].join("\n")
 );
 if (patched === source) throw new Error("patch failed");
@@ -146,7 +142,7 @@ function request(method, url, body) {
 let handler = null;
 
 (async () => {
-  /* open-browser 成功路径等待的是宿主端 unref 过的 800ms 计时器——
+  /* /launch 成功路径等待的是宿主端 unref 过的 800ms 计时器——
      用一个常驻 interval 保住事件循环，等响应回来。 */
   const keepAlive = setInterval(() => {}, 60000);
 
@@ -161,36 +157,15 @@ let handler = null;
   handler = routes.get("/api/dsh-v-explorer");
   if (!handler) throw new Error("route not registered");
 
-  /* ── 退役路由：/list 与 /file 一律 404 ── */
+  /* ── 退役路由：/list、/file、/open、/open-browser 一律 404 ── */
   let r = await request("GET", "http://x/api/dsh-v-explorer/list?sessionId=s1");
   if (r.status !== 404) throw new Error("retired /list must 404, got " + r.status);
   r = await request("GET", "http://x/api/dsh-v-explorer/file?sessionId=s1&path=readme.md");
   if (r.status !== 404) throw new Error("retired /file must 404, got " + r.status);
-
-  /* open：路径逃逸 → 403（不真开窗口） */
-  r = await request("POST", "http://x/api/dsh-v-explorer/open", { sessionId: "s1", path: ".." });
-  if (r.status !== 403) throw new Error("open escape must 403, got " + r.status);
-
-  /* open-browser：html → 200 + file:// URL（exec 已打桩，不会真开浏览器） */
+  r = await request("POST", "http://x/api/dsh-v-explorer/open", { sessionId: "s1", path: "readme.md" });
+  if (r.status !== 404) throw new Error("retired /open must 404, got " + r.status);
   r = await request("POST", "http://x/api/dsh-v-explorer/open-browser", { sessionId: "s1", path: "index.html" });
-  if (r.status !== 200 || r.body.ok !== true) throw new Error("open-browser failed: " + JSON.stringify(r.body));
-  if (!/^file:\/\/\//.test(r.body.url) || !/index\.html$/.test(r.body.url)) throw new Error("file url malformed: " + r.body.url);
-
-  /* open-browser：非 html / 目录 → 400 */
-  r = await request("POST", "http://x/api/dsh-v-explorer/open-browser", { sessionId: "s1", path: "readme.md" });
-  if (r.status !== 400) throw new Error("non-html must 400, got " + r.status);
-  r = await request("POST", "http://x/api/dsh-v-explorer/open-browser", { sessionId: "s1", path: "sub" });
-  if (r.status !== 400) throw new Error("directory must 400, got " + r.status);
-
-  /* open-browser：逃逸 → 403；不存在 → 404 */
-  r = await request("POST", "http://x/api/dsh-v-explorer/open-browser", { sessionId: "s1", path: ".." });
-  if (r.status !== 403) throw new Error("open-browser escape must 403, got " + r.status);
-  r = await request("POST", "http://x/api/dsh-v-explorer/open-browser", { sessionId: "s1", path: "nope.html" });
-  if (r.status !== 404) throw new Error("missing html must 404, got " + r.status);
-
-  /* 未知会话 → 404（open-browser 路径上的会话解析） */
-  r = await request("POST", "http://x/api/dsh-v-explorer/open-browser", { sessionId: "nope", path: "index.html" });
-  if (r.status !== 404) throw new Error("unknown session must 404");
+  if (r.status !== 404) throw new Error("retired /open-browser must 404, got " + r.status);
 
   /* ---------- launch：批处理启动（start + 独立窗口，仅 .bat/.cmd、仅 Windows） ---------- */
   /* exec 桩记录命令串：这里按 kind=exec 且以 start 开头的形态取「启动调用」。 */

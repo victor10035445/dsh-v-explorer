@@ -1,12 +1,30 @@
 /**
  * input-facade.mjs — 会话 composer 草稿的官方 facade 读写（composer-integration）。
- * 从旧 client.jsx 原样迁移：解析当前会话的 conversation 服务，走
- * actions.setDraft / snapshot.draft / state.subscribe；不依赖 composer DOM 形态。
+ * 解析当前会话的 conversation 服务，走 setDraft / state.draft；不依赖 composer DOM 形态。
+ *
+ * 0.4.0-rc.1 官方形态（dsh-client-ui-reference/src/client/context-menu.ts 实测）：
+ *   const binding = ctx.sessions.binding(sessionId)
+ *   const input = ctx.conversation.input.for(binding.ctx)
+ *   input.state.getSnapshot().draft / input.setDraft(text)
+ * 旧/兼容形态（sessions.scope(id).get('conversation').input.for(actx) 与更早的
+ * input.actions.setDraft + snapshot）保留防御分支，供测试与旧宿主降级。
  */
 import { buildRefToken } from "./ref-shared.mjs";
 
 /** 客户端根 ctx 的模块级引用（apply 时写入；动作层懒取值）。 */
 export const ctxRef = { current: null };
+
+/** 从 resolver / facade 对象抽出统一的 {actions, snapshot, state} 形态。 */
+function facadeOf(input, actx) {
+  if (!input) return null;
+  const facade = typeof input.for === "function" ? input.for(actx) : typeof input.actions?.setDraft === "function" ? input.actions : input;
+  if (typeof facade?.setDraft !== "function") return null;
+  const state = facade.state ?? null;
+  const snapshot =
+    state && typeof state.getSnapshot === "function" ? state.getSnapshot()
+    : (typeof facade.snapshot === "function" ? facade.snapshot() : facade.snapshot);
+  return { actions: facade, snapshot, state };
+}
 
 /**
  * 解析当前会话的 input facade。
@@ -20,20 +38,33 @@ export const ctxRef = { current: null };
  * @returns {{actions, snapshot, state}|null} facade 不可达返回 null（降级路径）
  */
 export function inputFacade(ctx, sessionId) {
-  if (!ctx || sessionId === undefined) return null;
+  if (!ctx || sessionId === undefined || sessionId === null) return null;
   try {
+    /* 0.4.0-rc.1 官方路径：根 ctx 的 conversation.input.for(binding.ctx)。 */
+    const binding = ctx.sessions?.binding?.(sessionId);
+    if (binding?.ctx) {
+      /* Cordis 对未在 inject 声明的服务属性访问直接抛错（可选链拦不住）；
+       * 这里两路都容错，失败回落到 scope / 旧形态，绝不把整个 facade 判死。 */
+      let input;
+      try {
+        input = ctx.conversation?.input;
+      } catch {
+        /* undeclared service proxy */
+      }
+      if (!input) {
+        try {
+          input = ctx.get?.("conversation")?.input;
+        } catch {
+          /* service lookup unavailable */
+        }
+      }
+      const facade = facadeOf(input, binding.ctx);
+      if (facade) return facade;
+    }
     const actx = ctx.sessions?.scope?.(sessionId);
     if (!actx) return null;
     const input = actx.get?.("conversation")?.input;
-    const facade =
-      typeof input?.for === "function" ? input.for(actx)
-      : (typeof input?.actions?.setDraft === "function" ? input.actions : input);
-    if (typeof facade?.setDraft !== "function") return null;
-    const state = facade.state ?? null;
-    const snapshot =
-      state && typeof state.getSnapshot === "function" ? state.getSnapshot()
-      : (typeof facade.snapshot === "function" ? facade.snapshot() : facade.snapshot);
-    return { actions: facade, snapshot, state };
+    return facadeOf(input, actx);
   } catch {
     return null;
   }
@@ -80,4 +111,21 @@ export function appendToDraft(ctx, sessionId, text) {
   if (current === null) return false;
   const glue = current.length > 0 && !/\s$/.test(current) ? " " : "";
   return writeDraft(ctx, sessionId, current + glue + text);
+}
+
+/**
+ * 文件夹 mention 文本（与官方已完成的文件夹引用序列化形态一致）：
+ *   - 无空白：`@src/utils/`（尾斜杠文件夹语义）
+ *   - 含空白：`@"my dir/"`（闭合引号；官方 completed chip 形态）
+ * 不可表示的路径（空 / 根 / 控制字符 / 内嵌双引号）返回 null，由调用方降级提示。
+ * @param {string} rel - 工作区相对路径（绝对路径亦按字面保留）
+ * @returns {string|null}
+ */
+export function formatFolderMention(rel) {
+  let path = String(rel ?? "").replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+$/, "");
+  if (path === "" || path === ".") return null;
+  if (/[\u0000-\u001f\u007f-\u009f"]/u.test(path)) return null;
+  if (path.split("/").some((segment) => segment === "..")) return null;
+  const withSlash = `${path}/`;
+  return /\s/u.test(withSlash) ? `@"${withSlash}"` : `@${withSlash}`;
 }

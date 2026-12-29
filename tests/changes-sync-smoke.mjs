@@ -1,5 +1,5 @@
 /**
- * changes-sync 冒烟测试（变更流目录级同步编排 —— files 树身与书签 tab 共用）：
+ * changes-sync 冒烟测试（变更流目录级同步编排 —— 书签专用；files 让位官方）：
  *  1. ready 帧 → 去抖 onRefresh 恰好一次（基线对齐）
  *  2. change 帧（version 观察）→ 去抖 onRefresh；窗口内多帧合并为一次
  *  3. change + absent → onAbsent 立即同步触发（不等待去抖）+ 去抖 onRefresh
@@ -103,7 +103,7 @@ const DEBOUNCE = 20;
     assert(calls === 0, "frames after dispose must not drive refresh");
   }
 
-  /* ── 6. 默认去抖 = 500ms（files 树身既有节奏常量钉住） ── */
+  /* ── 6. 默认去抖 = 500ms（书签 tab 既有节奏常量钉住） ── */
   assert(CHANGE_SYNC_DEBOUNCE_MS === 500, "default debounce must stay 500ms");
 
   /* ── 7. pruneAbsentEntry：ok 层精确摘除，其余层不动 ── */

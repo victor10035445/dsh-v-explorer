@@ -2,13 +2,13 @@
  * 渲染器/树身纯逻辑冒烟测试（不依赖 DOM）：
  *  1. pickBlockForLine：行号导航的块选择（覆盖优先 → 前一个块 → 第一块）
  *  2. prettifyDecision：JSON 美化决策（eof / 2MB 上限 / 解析失败）
- *  3. compareEntries / hasHiddenSegment：files 树排序与隐藏段判定
+ *  3. compareEntries / hasHiddenSegment：树工具与隐藏段判定
  *  3b. rowKinds：扩展名门控（html 浏览 / bat·cmd 启动）判定
  * 运行：node tests/renderer-logic-smoke.mjs
  */
 import { pickBlockForLine, RENDER_CHAR_LIMIT, readerMarkdownDefinition, READER_MARKDOWN_ID, prettifyDecision, PRETTIFY_CHAR_LIMIT, readerJsonDefinition, READER_JSON_ID } from "../src/reader-shared.mjs";
 import { compareEntries, hasHiddenSegment, rowKinds } from "../src/tree-utils.mjs";
-import { filesTabDefinition, FILES_TAB_ID, bookmarksTabDefinition, BOOKMARKS_TAB_ID } from "../src/tab-definitions.mjs";
+import { bookmarksTabDefinition, BOOKMARKS_TAB_ID } from "../src/tab-definitions.mjs";
 import { createChangesHub } from "../src/changes-hub.mjs";
 
 const assert = (cond, message) => {
@@ -79,21 +79,16 @@ eq(kindsOf("bat"), "00", "纯文件名 bat 不误命中");
 eq(rowKinds(undefined).html, false, "缺省入参安全（html）");
 eq(rowKinds(undefined).batch, false, "缺省入参安全（batch）");
 
-/* ---- 4. 注册面定义（元数据形状） ---- */
+/* ---- 4. 注册面定义（元数据形状；files 页型已让位官方，仅保留 bookmarks） ---- */
 const t = (key) => "T:" + key;
 const stubIcon = () => null;
-const fd = filesTabDefinition(t, { folder: stubIcon });
-eq(fd.id, FILES_TAB_ID, "files id");
-eq(fd.kind, "files", "files kind");
-eq(fd.priority, "extension", "files extension 接管");
-eq(fd.guide[0].order, 10, "files guide 顺序 10");
-eq(fd.title(), "T:files.typeLabel", "title 为 locale 函数");
-eq(fd.guide[0].title(), "T:files.guideTitle", "guide title 为 locale 函数");
-eq(fd.guide[0].icon, stubIcon, "guide icon 透传");
-
 const bd = bookmarksTabDefinition(t, { bookmark: stubIcon });
+eq(bd.id, BOOKMARKS_TAB_ID, "bookmarks id");
 eq(bd.kind, "bookmarks", "bookmarks kind");
+eq(bd.priority, "extension", "bookmarks extension");
 eq(bd.guide[0].order, 20, "bookmarks guide 顺序 20");
+eq(bd.title(), "T:bm.typeLabel", "bookmarks title 为 locale 函数");
+eq(bd.guide[0].icon, stubIcon, "bookmarks guide icon 透传");
 
 const mdDef = readerMarkdownDefinition(() => t("rd.markdown"));
 eq(mdDef.id, READER_MARKDOWN_ID, "markdown renderer id");
@@ -128,13 +123,13 @@ eq(jsonDef.title(), "T:rd.json", "json title 为 locale 函数");
       };
     },
     workspaceFiles: {
-      changes: (sessionId, watchPath, signal) => {
-        changesCalls.push({ sessionId, watchPath, signal });
+      changes: (sessionId, location, signal) => {
+        changesCalls.push({ sessionId, location, signal });
         return {
           async *[Symbol.asyncIterator]() {
             try {
               yield { kind: "ready" };
-              yield { kind: "change", change: { absolutePath: "C:/r/a.md", version: 1 } };
+              yield { kind: "change", change: { absolutePath: location.path + "/a.md", version: 1 } };
               /* 挂起直到 dispose */
               await new Promise((resolve, reject) => {
                 signal?.addEventListener("abort", () => reject(new Error("disposed")), { once: true });
@@ -153,7 +148,7 @@ eq(jsonDef.title(), "T:rd.json", "json title 为 locale 函数");
   await new Promise((resolve) => setTimeout(resolve, 30));
   eq(changesCalls.length, 1, "根流每会话至多一条（两个 follower 共享）");
   eq(changesCalls[0].sessionId, "s1", "changes 首参为 sessionId");
-  eq(changesCalls[0].watchPath, "C:/r", "changes 第二参为会话 cwd（watchPath）");
+  eq(JSON.stringify(changesCalls[0].location), JSON.stringify({ path: "C:/r" }), "changes 第二参为会话 cwd 的 WorkspaceLocation { path }");
   assert(changesCalls[0].signal !== undefined, "changes 第三参为取消 signal");
   eq(frames.length, 4, "两个 follower 各收两帧");
   eq(frames[0].kind, "ready", "ready 帧分发");

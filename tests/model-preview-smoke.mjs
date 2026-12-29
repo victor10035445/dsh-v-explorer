@@ -188,14 +188,21 @@ eq(progressPercent(5, undefined), null, "总量未知转不确定态");
 /* ---- 6. readModelBytes ---- */
 function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, failRead = false, delayMs = 0, reportBytes = true }) {
   const calls = [];
+  const statCalls = [];
+  const readCalls = [];
   const statValue = () => (reportBytes ? { absolutePath: "/w/a.glb", version, bytes: size } : { absolutePath: "/w/a.glb", version });
   return {
     calls,
-    async stat() {
+    statCalls,
+    readCalls,
+    async stat(...args) {
+      statCalls.push(args);
       if (failStat) return { ok: false, error: { code: "workspace-file/not-found", message: "gone", details: { path: "a.glb" } } };
       return { ok: true, value: statValue() };
     },
-    async readBytes(_sessionId, _path, options, signal) {
+    async readBytes(...args) {
+      const [, , options, signal] = args;
+      readCalls.push(args);
       const { offset = 0, length } = options?.range ?? {};
       calls.push({ offset, length });
       if (chunkLimit > 0 && length > chunkLimit) {
@@ -216,6 +223,11 @@ function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, fa
   };
 }
 
+const assertLocation = (actual, path, message) => {
+  eq(JSON.stringify(actual), JSON.stringify({ path }), message);
+  assert(actual !== null && typeof actual === "object" && !Array.isArray(actual), message + "（必须为 WorkspaceLocation 对象）");
+};
+
 {
   const size = 5 * 1024 * 1024 + 123;
   const remote = fakeRemote({ size });
@@ -223,10 +235,20 @@ function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, fa
   const result = await readModelBytes({
     remote,
     sessionId: "s",
-    path: "a.glb",
+    path: "/w/a.glb",
     limit: DEFAULT_MODEL_SIZE_LIMIT,
     onProgress: (p) => progress.push(p)
   });
+  eq(remote.statCalls.length, 1, "stat 调用一次");
+  eq(remote.statCalls[0][0], "s", "stat 首参 sessionId");
+  assertLocation(remote.statCalls[0][1], "/w/a.glb", "stat 第二参为 WorkspaceLocation { path: 绝对路径 }");
+  eq(remote.statCalls[0].length, 3, "stat 恰三参（sessionId, location, signal）");
+  eq(remote.readCalls.length, 3, "readBytes 每窗一次");
+  eq(remote.readCalls[0][0], "s", "readBytes 首参 sessionId");
+  assertLocation(remote.readCalls[0][1], "/w/a.glb", "readBytes 第二参为 WorkspaceLocation { path: 绝对路径 }");
+  eq(JSON.stringify(remote.readCalls[0][2]), JSON.stringify({ range: { offset: 0, length: MODEL_CHUNK_BYTES } }), "readBytes 第三参保留 range 分窗");
+  eq(remote.readCalls[0].length, 4, "readBytes 恰四参（sessionId, location, options, signal）");
+  assert(remote.readCalls.every((call) => call[1]?.path === "/w/a.glb" && typeof call[1] === "object"), "全部分窗调用均为同一绝对 WorkspaceLocation");
   eq(remote.calls.length, 3, "5MB+ → 3 个分窗（2MB/2MB/余量）");
   eq(remote.calls[0].length, MODEL_CHUNK_BYTES, "首窗 2MiB");
   eq(result.bytes, size, "累计字节完整");
@@ -241,10 +263,23 @@ function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, fa
 }
 
 {
+  const remote = fakeRemote({ size: 1024 });
+  let caught = null;
+  try {
+    await readModelBytes({ remote, sessionId: "s", path: "a.glb", limit: DEFAULT_MODEL_SIZE_LIMIT });
+  } catch (error) {
+    caught = error;
+  }
+  assert(caught instanceof TypeError, "相对主文件路径被 workspaceLocation 断言拒绝");
+  eq(remote.statCalls.length, 0, "非绝对路径不发出 stat");
+  eq(remote.readCalls.length, 0, "非绝对路径不发出 readBytes");
+}
+
+{
   /* 宿主单窗上限比请求小：读回 details.limit 缩窗重试。 */
   const size = 3 * 1024 * 1024;
   const remote = fakeRemote({ size, chunkLimit: 1024 * 1024 });
-  const result = await readModelBytes({ remote, sessionId: "s", path: "a.bin", limit: DEFAULT_MODEL_SIZE_LIMIT });
+  const result = await readModelBytes({ remote, sessionId: "s", path: "/w/a.bin", limit: DEFAULT_MODEL_SIZE_LIMIT });
   eq(result.bytes, size, "缩窗后仍读全");
   eq(remote.calls[0].length, MODEL_CHUNK_BYTES, "首窗按默认申请");
   eq(remote.calls[1].length, 1024 * 1024, "第二窗按宿主上限重试");
@@ -255,7 +290,7 @@ function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, fa
   const remote = fakeRemote({ size: 350 * 1024 * 1024 });
   let caught = null;
   try {
-    await readModelBytes({ remote, sessionId: "s", path: "city.glb", limit: DEFAULT_MODEL_SIZE_LIMIT });
+    await readModelBytes({ remote, sessionId: "s", path: "/w/city.glb", limit: DEFAULT_MODEL_SIZE_LIMIT });
   } catch (error) {
     caught = error;
   }
@@ -272,7 +307,7 @@ function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, fa
   controller.abort();
   let caught = null;
   try {
-    await readModelBytes({ remote, sessionId: "s", path: "a.glb", limit: DEFAULT_MODEL_SIZE_LIMIT, signal: controller.signal });
+    await readModelBytes({ remote, sessionId: "s", path: "/w/a.glb", limit: DEFAULT_MODEL_SIZE_LIMIT, signal: controller.signal });
   } catch (error) {
     caught = error;
   }
@@ -283,7 +318,7 @@ function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, fa
   const remote = fakeRemote({ size: 0 });
   let caught = null;
   try {
-    await readModelBytes({ remote, sessionId: "s", path: "empty.glb", limit: DEFAULT_MODEL_SIZE_LIMIT });
+    await readModelBytes({ remote, sessionId: "s", path: "/w/empty.glb", limit: DEFAULT_MODEL_SIZE_LIMIT });
   } catch (error) {
     caught = error;
   }
@@ -294,7 +329,7 @@ function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, fa
   const remote = fakeRemote({ size: 1024, failStat: true });
   let caught = null;
   try {
-    await readModelBytes({ remote, sessionId: "s", path: "gone.glb", limit: DEFAULT_MODEL_SIZE_LIMIT });
+    await readModelBytes({ remote, sessionId: "s", path: "/w/gone.glb", limit: DEFAULT_MODEL_SIZE_LIMIT });
   } catch (error) {
     caught = error;
   }
@@ -307,7 +342,7 @@ function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, fa
   const remote = fakeRemote({ size: 3 * 1024 * 1024, reportBytes: false });
   let caught = null;
   try {
-    await readModelBytes({ remote, sessionId: "s", path: "big.glb", limit: 1024 * 1024 });
+    await readModelBytes({ remote, sessionId: "s", path: "/w/big.glb", limit: 1024 * 1024 });
   } catch (error) {
     caught = error;
   }
@@ -320,7 +355,7 @@ function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, fa
   const remote = fakeRemote({ size: 1024, failRead: true });
   let caught = null;
   try {
-    await readModelBytes({ remote, sessionId: "s", path: "a.glb", limit: DEFAULT_MODEL_SIZE_LIMIT });
+    await readModelBytes({ remote, sessionId: "s", path: "/w/a.glb", limit: DEFAULT_MODEL_SIZE_LIMIT });
   } catch (error) {
     caught = error;
   }
@@ -330,7 +365,7 @@ function fakeRemote({ size, version = "v1", chunkLimit = 0, failStat = false, fa
 {
   const size = 128;
   const remote = fakeRemote({ size });
-  const result = await readModelBytes({ remote, sessionId: "s", path: "a.glb", limit: DEFAULT_MODEL_SIZE_LIMIT, chunkBytes: 64 });
+  const result = await readModelBytes({ remote, sessionId: "s", path: "/w/a.glb", limit: DEFAULT_MODEL_SIZE_LIMIT, chunkBytes: 64 });
   eq(remote.calls.length, 2, "自定义窗长生效");
   eq(result.data.byteLength, size, "小窗累计完整");
 }

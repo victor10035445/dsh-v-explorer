@@ -1,5 +1,6 @@
 /**
- * tree-utils.mjs — files 树身/书签 tab 共用的纯逻辑（无 JSX，node 可直接测）。
+ * tree-utils.mjs — 书签 tab 与官方共享菜单贡献共用的路径/门控纯逻辑
+ * （无 JSX，node 可直接测）。files 树身已退役，工具保留给书签子树与菜单动作。
  */
 
 /** 隐藏路径段：任一段以 `.` 开头（与宿主书签路由的 400 语义一致）。 */
@@ -19,7 +20,7 @@ export function compareEntries(a, b) {
 
 /**
  * 行类型标志：按文件名派生「可用扩展名门控动作」的开关
- * （files 树身与书签 tab 共用，避免两处重复正则）。
+ * （context-menu-actions 的 file 贡献使用；权威校验仍在宿主端）。
  *  - html：`.html/.htm/.xhtml` → 菜单「用浏览器打开」
  *  - batch：`.bat/.cmd` → 菜单「启动」（语义见 specs/batch-launch）
  * 仅为 UI 便利；权威校验在宿主端（BROWSABLE_EXT / LAUNCHABLE_EXT 白名单）。

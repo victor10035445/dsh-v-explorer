@@ -14,7 +14,7 @@
  *    把滚动容器压到底触发宿主续载，直至该行入 DOM 或 eof（越界无害忽略）；
  *    navigation.revision 递增重新定位
  */
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { renderMarkdown } from "./markdown-core.mjs";
 // 纯逻辑/元数据在 reader-shared.mjs（node 可直接测）；这里 re-export 保持旧入口。
 import { READER_MARKDOWN_ID, RENDER_CHAR_LIMIT, pickBlockForLine, readerMarkdownDefinition } from "./reader-shared.mjs";
@@ -45,6 +45,16 @@ export function ReaderMarkdownBody({ content, scrollportRef, useTabInfo }) {
   const truncated = isText && content.text.length > RENDER_CHAR_LIMIT;
   const renderText = isText ? (truncated ? content.text.slice(0, RENDER_CHAR_LIMIT) : content.text) : "";
   const html = useMemo(() => renderMarkdown(renderText), [renderText]);
+  /* 官方 TextPreview 的 scrollportRef 稳定但每次调用都会 setState；ref 身份必须
+     稳定，否则父级重渲染 → detach 旧 ref（传 null）→ setState → 再渲染 → 死循环
+     （React #185）。useCallback 依赖宿主传下来的 scrollportRef。 */
+  const setScrollport = useCallback(
+    (el) => {
+      scrollRef.current = el;
+      scrollportRef?.(el);
+    },
+    [scrollportRef]
+  );
 
   /* 导航参数到达/变化 → 记待办；正文（含宿主续载后的增长）变化 → 尝试定位。 */
   useEffect(() => {
@@ -78,10 +88,7 @@ export function ReaderMarkdownBody({ content, scrollportRef, useTabInfo }) {
     <div className="dve-rp">
       <div
         className="dve-rpBody"
-        ref={(el) => {
-          scrollRef.current = el;
-          scrollportRef?.(el);
-        }}
+        ref={setScrollport}
       >
         <article className="dve-md" data-dve-reader="markdown" dangerouslySetInnerHTML={{ __html: html }} />
         {truncated && <p className="dve-rpNote">…</p>}

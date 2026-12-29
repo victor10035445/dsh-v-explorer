@@ -4,8 +4,8 @@
  * 语义对齐官方 @deepseek-ai/dsh-util-workspace-path（官方把它打进各自 bundle，
  * 不经平台模块表对插件开放——见 design Spike 结论，故本地实现同语义）：
  *  - session 资源地址逐段 encodeURIComponent，仅盘符冒号（%3A）还原为 ":"
- *  - 相对路径直构 `dsh-resource://file/session/<sessionId>/<path>`（宿主按
- *    session cwd 解析）；绝对路径若在 cwd 内则转为相对形态
+ *  - 相对路径经 cwd 解析后直构 `dsh-resource://file/session/<sessionId>/<path>`；
+ *    0.4.0-rc.1 起官方 fileAddressFor 不再把 cwd 内的绝对路径折叠为相对形态
  */
 
 /** 文件资源地址前缀（scheme + type）。 */
@@ -31,6 +31,20 @@ export function isAbsoluteWorkspacePath(path) {
   return path.startsWith("/") || isWindowsStylePath(path);
 }
 
+/**
+ * 构造 workspaceFiles RPC 的 WorkspaceLocation 第二参。
+ * 0.4.0-rc.1 起单文件与目录 RPC 均要求绝对 path；非绝对输入是上游调用 bug，
+ * 立即抛错而不是发出必然被 gateway/bad-request 拒绝的请求。
+ * @param {string} abs 绝对路径（POSIX `/…`、Windows 盘符或 UNC）。
+ * @returns {{path: string}} WorkspaceLocation（省略 hostId 表示本机）。
+ */
+export function workspaceLocation(abs) {
+  if (typeof abs !== "string" || !isAbsoluteWorkspacePath(abs)) {
+    throw new TypeError(`workspaceLocation requires an absolute path: ${String(abs)}`);
+  }
+  return { path: abs };
+}
+
 /** 显示拆分：目录前缀（含尾分隔符）与末段；两种分隔符都认。 */
 export function pathPartsOf(path) {
   const trimmed = path.replace(/[/\\]+$/, "");
@@ -46,16 +60,13 @@ export function sessionFileAddress(sessionId, path) {
 }
 
 /**
- * 按调用方所持形态构造地址：相对路径（或 cwd 内的绝对路径）→ session 相对
- * 地址；cwd 未知的绝对路径保持绝对形态（仍在该 Session 地址内）。
+ * 按调用方所持形态构造地址：相对路径经 cwd 解析为绝对路径（与官方 0.4.0-rc.1
+ * `resolveWorkspacePath` 对齐）；绝对路径原样保留在该 Session 地址内。cwd 未知
+ * 时相对输入保持相对，交由下游处理。
  */
 export function fileAddressFor(sessionId, cwd, path) {
   const normalized = String(path).replace(/\\/g, "/");
-  if (!isAbsoluteWorkspacePath(normalized)) return sessionFileAddress(sessionId, normalized);
-  const root = cwd === undefined || cwd === null ? "" : String(cwd).replace(/\\/g, "/").replace(/\/+$/, "");
-  if (root !== "" && normalized === root) return sessionFileAddress(sessionId, "");
-  if (root !== "" && normalized.startsWith(`${root}/`)) return sessionFileAddress(sessionId, normalized.slice(root.length + 1));
-  return sessionFileAddress(sessionId, normalized);
+  return sessionFileAddress(sessionId, joinWorkspacePath(cwd, normalized));
 }
 
 /** 会话 cwd（绝对）+ 工作区相对路径 → 绝对路径；rel 已绝对时原样（分隔符归一）。 */

@@ -1,14 +1,15 @@
 /**
- * 右键浮层视口内定位冒烟（placeMenu 纯函数，不依赖 DOM）：
+ * 自绘浮层视口内定位冒烟（overlay-placement.mjs placeMenu 纯函数，不依赖 DOM；
+ * 行级右键菜单已让位官方共享菜单，仅剩会话框选菜单使用）：
  *  1. 视口内正常落位（右下展开，坐标 = 光标）
  *  2. 右侧放不下 → 翻到光标左侧；下侧放不下 → 翻到光标上方
  *  3. 翻转后仍越界（菜单大于剩余空间）→ 贴边
  *  4. 恰好放下（边界相等）不翻转
  *  5. 菜单比视口还大 → 贴边 + maxHeight 压缩高度
  *  6. 量不到视口 / 脏入参 → 退回裸坐标，绝不产出 NaN
- * 运行：node tests/menu-placement-smoke.mjs
+ * 运行：node tests/overlay-placement-smoke.mjs
  */
-import { placeMenu, MENU_MARGIN } from "../src/menu-placement.mjs";
+import { placeMenu, MENU_MARGIN } from "../src/overlay-placement.mjs";
 
 const assert = (cond, message) => {
   if (!cond) throw new Error("FAIL: " + message);
@@ -100,4 +101,4 @@ const place = (over = {}) =>
   assert(p.maxHeight >= 0, "极小视口 maxHeight 不为负");
 }
 
-console.log("\nALL MENU-PLACEMENT SMOKE TESTS PASSED");
+console.log("\nALL OVERLAY-PLACEMENT SMOKE TESTS PASSED");

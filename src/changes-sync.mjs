@@ -1,6 +1,6 @@
 /**
- * changes-sync.mjs — 变更流跟随的目录级同步编排（files 树身与书签 tab 共用，
- * 无 JSX，node 可直接测）。
+ * changes-sync.mjs — 变更流跟随的目录级同步编排（书签专用；files 树已让位
+ * 官方、自带刷新；无 JSX，node 可直接测）。
  *
  * 帧语义（官方 WorkspaceFileWatchFrame，dsh-api-workspace-files types.d.ts 核实；
  * 帧报告"观察"而非增量——消费方据此自行重拉）：
@@ -12,7 +12,7 @@
  *  - change + version：内容观察 → 去抖后静默重拉
  *  - 未知 kind（未来版本扩展帧）忽略
  *
- * 去抖：500ms 尾沿（files 树身既有节奏），窗口内重复帧合并为一次重拉；
+ * 去抖：500ms 尾沿（书签 tab 既有时序钉住），窗口内重复帧合并为一次重拉；
  * refreshNow() 供可见性过渡 / focus / tab 显隐等兜底路径直连（跳过去抖并取消
  * 未触发的 timer，不双发）。
  */
@@ -21,7 +21,7 @@ export const CHANGE_SYNC_DEBOUNCE_MS = 500;
 /**
  * 从全部已加载 ok 层摘除 absolutePath 条目（absent 观察）；仅被摘除的层替换为
  * 新对象（快照身份诚实），无匹配时不动任何层。
- * @param levels - absPath → level 的 Map（files/bookmark 树模型同形）。
+ * @param levels - absPath → level 的 Map（书签子树模型形态）。
  * @param absolutePath - absent 观察的绝对路径。
  * @returns 是否有层被摘除（调用方据此决定是否 bump 渲染版本）。
  */

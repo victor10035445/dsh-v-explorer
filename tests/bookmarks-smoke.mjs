@@ -1,6 +1,6 @@
 /**
  * dsh-v-explorer 书签能力冒烟测试（对齐 host-smoke.cjs 的 mock 宿主模式：
- * 打桩 exec/execFile 后动态 import lib/index.js，用临时目录 + mock ctx 驱动路由）。
+ * 打桩 exec 后动态 import lib/index.js，用临时目录 + mock ctx 驱动路由）。
  *
  * 覆盖（bookmark-storage 规格）：
  *  1. 存储读写往返：add → .dsh-v-explorer/bookmarks.json（version 1 + path/addedAt）+
@@ -39,8 +39,8 @@ const bookmarksFile = path.join(tmp, ".dsh-v-explorer", "bookmarks.json");
 /* ---------- 打补丁并动态加载（同 host-smoke.cjs） ---------- */
 const source = fs.readFileSync(path.join(here, "..", "lib", "index.js"), "utf8");
 const patched = source.replace(
-  'import { exec, execFile } from "node:child_process";',
-  'const exec = () => ({ on(ev, fn) { if (ev === "spawn") setImmediate(fn); } });\nconst execFile = () => ({ on(ev, fn) { if (ev === "spawn") setImmediate(fn); } });'
+  'import { exec } from "node:child_process";',
+  'const exec = () => ({ on(ev, fn) { if (ev === "spawn") setImmediate(fn); } });'
 );
 if (patched === source) throw new Error("patch failed");
 const tmpModule = path.join(tmp, "host-under-test.mjs");

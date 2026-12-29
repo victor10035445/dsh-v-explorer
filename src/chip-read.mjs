@@ -1,9 +1,10 @@
 /**
  * chip-read.mjs — 引用 chip 的 workspaceFiles Remote 读取形态（纯逻辑，node 可测）。
  *
- * 0.3.0-rc.2 生成 Remote 形态（dsh-api-workspace-files README / typert.remote-client）：
- *  - `stat(sessionId, path, signal)`（三参）
- *  - `read(sessionId, path, range, signal)`，range = { offset, limit }（行号 1 基）
+ * 0.4.0-rc.1 生成 Remote 形态（dsh-api-workspace-files README / typert.remote-client）：
+ *  - `stat(sessionId, { path }, signal)`（WorkspaceLocation，三参）
+ *  - `read(sessionId, { path }, range, signal)`，range = { offset, limit }（行号 1 基）
+ *  location 经共享 workspaceLocation helper 构造；path 为经 cwd join 的绝对路径。
  *
  * `readRange` 单点封装双形态分支：
  *  1. 首选 `{offset, limit}` + signal；宿主仍接受 limit 时保持行窗行为。
@@ -13,7 +14,7 @@
  *
  * 字节上限沿用 model-preview 的分窗常量（2 MiB，宿主 workspace-files maxBytes 默认值）。
  */
-import { joinWorkspacePath } from "./workspace-path.mjs";
+import { joinWorkspacePath, workspaceLocation } from "./workspace-path.mjs";
 import { MODEL_CHUNK_BYTES } from "./model-preview-shared.mjs";
 
 /** 首窗字节上限：沿用 model-preview 的 2 MiB 分窗常量。 */
@@ -51,7 +52,7 @@ function failureError(failure) {
 }
 
 async function readPage(remote, sessionId, abs, range, signal) {
-  const result = await remote.read(sessionId, abs, range, signal);
+  const result = await remote.read(sessionId, workspaceLocation(abs), range, signal);
   if (!result?.ok) throw failureError(result?.error);
   return result.value ?? {};
 }
@@ -165,7 +166,7 @@ export async function readRange({ remote, sessionId, cwd, rel, start, end, signa
 
 /**
  * 目录判定（文件行数为 0 / 读取失败时补一次 stat）。
- * 0.3.0-rc.2 的 stat 对目录返回 workspace-file/not-regular-file + details.kind="directory"；
+ * 0.4.0-rc.1 的 stat 对目录返回 workspace-file/not-regular-file + details.kind="directory"；
  * 旧形态若带 value.type === "directory" 也兼容。
  * @param {object} options
  * @param {object} options.remote workspaceFiles Remote（stat 面）
@@ -177,7 +178,7 @@ export async function readRange({ remote, sessionId, cwd, rel, start, end, signa
  */
 export async function isDirectory({ remote, sessionId, cwd, rel, signal }) {
   try {
-    const result = await remote?.stat?.(sessionId, joinWorkspacePath(cwd, rel), signal);
+    const result = await remote?.stat?.(sessionId, workspaceLocation(joinWorkspacePath(cwd, rel)), signal);
     if (result?.ok) return result.value?.type === "directory";
     const failure = result?.error;
     return failure?.code === "workspace-file/not-regular-file" && failure?.details?.kind === "directory";

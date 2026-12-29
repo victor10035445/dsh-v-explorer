@@ -2,13 +2,13 @@
 
 **简体中文** | [English](README.en.md)
 
-DeepSeek Harness Web 的**官方右侧栏扩展插件**：以 extension 接管官方 files 页型提供增强文件树，新增书签页型、行区间引用摘录、3D 模型预览渲染器与会话内模型快捷入口。纯增量——卸载/降级即恢复官方树。**最低 DSH 版本：0.3.0-rc.2**（自 0.3.0-rc.2 起不再支持 0.2.x——变更流已迁移为按目录 watch 三参形态；仍在使用 0.2.x 宿主的用户请安装历史 release tag，如 `v0.5.0`）。
+DeepSeek Harness Web 的**官方右侧栏扩展插件**：files 页型让位官方实现（搜索、导航栏、多分栏、自动刷新全归官方），插件以官方共享右键菜单贡献增强文件树动作；保留书签页型、行区间引用摘录、3D 模型预览渲染器与会话内模型快捷入口。纯增量——卸载/禁用即完全回到官方行为。**最低 DSH 版本：0.4.0-rc.1**（自 0.4.0-rc.1 起不再支持 0.3.x——workspaceFiles RPC 已迁移为 WorkspaceLocation 形态、Cordis 关联服务键改为冒号形态；仍在使用 0.3.x 宿主的用户请安装历史 release tag `v0.6.0`，对应 0.3.0-rc.2 兼容版本）。
 
 ## 功能
 
-- **files tab**（接管官方文件树）：目录懒加载、点文件 `openResource` 进官方预览、点目录仅展开；右键菜单——打开所在目录 / 复制路径 / 插入到会话 / 加书签★ / 默认浏览器打开 HTML / 启动批处理脚本（`.bat`·`.cmd`，独立控制台窗口、工作目录为脚本所在目录，等价资源管理器双击；仅 Windows 宿主）；`. 开头`隐藏段照常显示（不提供书签）
-- **bookmarks tab**（新增页型）：会话作用域书签列表，每个书签是子树虚拟根（懒加载、展开状态独立）；失效书签保留并删除线标记；与 files 树身共享同一仓库（★ 角标 + 右键 toggle 双入口）；持久化 `<cwd>/.dsh-v-explorer/bookmarks.json`（上限 100、幂等去重），多标签页经 SSE 实时同步；书签子树随变更流同步（展开层静默重拉 + absent 即时摘除，与文件树同一节奏）
-- **变更流自动刷新**：按目录 watch 三参形态自建托管流并聚合「根流 + 展开目录流」（0.3.0-rc.2 宿主目录 watch 只观察直接子项），500ms 去抖静默重拉展开目录（files 树身与书签 tab 共用同一编排）；absent 即时摘除、可见性 / focus 兜底；目录读取由官方 workspaceFiles Remote 承担
+- **files tab（让位官方 + 右键增强）**：树身由官方 `@deepseek-ai/dsh-client-ui-sidebar-files` 提供——工作区搜索、每分栏目录导航栏、懒加载、变更刷新、点条目显示开关、目录链接移交全部为官方行为，插件不再接管树身、不再显示已收藏 ★ 角标。插件经官方 `ctx.contextMenus` 贡献右键动作（官方树行与书签行共享生效）：文件行——打开所在目录（经官方 `desktopFiles` reveal，在文件管理器中定位并选中）/ 复制路径 / 加入或移除书签 / `.html`·`.htm`·`.xhtml` 按系统文件关联打开（默认浏览器通常处理 HTML，用户自定义关联生效）/ `.bat`·`.cmd` 启动（独立控制台窗口、工作目录为脚本所在目录，等价资源管理器双击；仅 Windows 宿主）；目录行——打开所在目录（官方 reveal 在父目录中选中该目录）/ 复制路径 / **插入到会话**（文件夹 mention，`@rel/`，含空格路径 `@"my dir/"`，官方缺失补位）/ 加入或移除书签。打开类动作经官方 `desktopFiles` Remote 承载，`desktopFiles.canOpen()` 为 false（远程宿主/无原生适配器）时这两条动作自动隐藏，失败走官方菜单 `failureLabel` 提示；插件自建 `/open`、`/open-browser` 宿主路由已退役。纯文件「插入到会话」已退役，由官方共享菜单「添加到对话」承载；隐藏段（`.` 开头）由官方默认隐藏并可切换显示，隐藏段不提供书签条目（与宿主 400 规则一致）
+- **bookmarks tab**（新增页型）：会话作用域书签列表，每个书签是子树虚拟根（懒加载、展开状态独立）；失效书签保留并删除线标记；与官方 files 树共享同一书签仓库（官方树行经共享菜单 toggle，书签行经 `useContextMenu`/`getTriggerProps` 接入同一官方菜单，极简自绘菜单仅作 `provideRoot` 不可达降级）；持久化 `<cwd>/.dsh-v-explorer/bookmarks.json`（上限 100、幂等去重），多标签页经 SSE 实时同步；书签子树随变更流同步（展开层静默重拉 + absent 即时摘除）
+- **变更流自动刷新（书签专用）**：按目录 watch 的 WorkspaceLocation 形态自建托管流并聚合「根流 + 展开目录流」（0.4.0-rc.1 宿主目录 watch 只观察直接子项），500ms 去抖静默重拉书签已展开目录（官方 files 树自带刷新，不参与该节奏）；absent 即时摘除、可见性 / focus 兜底；目录读取由官方 workspaceFiles Remote 承担
 - **首次进入自动展开 + 让位持久化**：对**无持久化痕迹**的会话（新会话，或从未开过侧栏的旧会话）**播种一次**——展开官方右侧栏并常开 files + bookmarks 两页（最常用页型随展开就位，files 保持前台）；此后该会话的收起/展开/关页/布局/刷新还原完全交给官方 0.2.1 的每会话持久化，插件不再触碰。播种对挂载时序健壮（低频轮询 + 失败补齐，仅存续期运行）。**行为差异（规格化意图，非缺陷）**：手动收起后刷新/切回**不会**再被插件重开（0.1.5 时代会重开）；**默认宽度**落定契约最小 300px（官方首开播种视口 45% 过宽，经官方同路写入口预置，会话内拖拽宽度照常被尊重）
 - **「引用」摘录**：`引用<路径>#起-止` 语法把文件区间索引进提示词；`agent/pre-step` 捕获即定格，失败只降级不失败整轮；会话框选发送，composer chip 条实时管理（经官方 input facade 读写草稿）
 - **预览渲染器**：Markdown Reader Pro 主题与 JSON 美化，供官方预览渲染
@@ -31,7 +31,7 @@ dsh plugin --profile web add "link:<克隆路径>"
 
 装完**重启 `dsh web`**，刷新页面生效。已装环境也可在 `~/.dsh/profiles/web/cordis.patch.yml` 加 `- insert: [{id: dsh-v-explorer, name: dsh-v-explorer}]` 热重载（`patchReload: live`）。
 
-> **版本门禁**：`package.json` 声明 `engines.dsh: ^0.3.0-rc.2`，在 0.2.x 宿主上会被拒载（响亮报错）。请升级 DSH，或回退到历史 release tag（例如 `v0.5.0`，对应 0.2.1-rc.5 兼容版本）。
+> **版本门禁**：`package.json` 声明 `engines.dsh: ^0.4.0-rc.1`，在低于 0.4.0-rc.1 的宿主（含 0.3.x）上会被拒载（响亮报错）。请升级 DSH，或回退到历史 release tag（例如 `v0.6.0`，对应 0.3.0-rc.2 兼容版本）。
 
 ## 从源码构建
 
@@ -41,19 +41,19 @@ pnpm build        # esbuild: src/client.jsx → lib/client.js
 pnpm check        # 语法检查 + externals 漂移检查（check-externals.mjs）
 ```
 
-构建产物 `lib/client.js` 以 `window.__ModuleLoader__.load({ id, factory, meta })` 注册；`meta.stylesheets` 携带两份构建期生成的样式（`reader-theme.css`：`src/markdown-reader-pro.css` 经 `src/reader-css.transform.mjs` 作用域变换；`explorer.css`：`src/explorer.css`），由 DSH Modules/renderer 通道安装与卸载，插件运行时不手插 `<style>`。`engines.dsh: ^0.3.0-rc.2` 与 meta 形态绑定：meta bundle 在旧宿主上会「能加载但无样式」，故由版本门禁拒载。
+构建产物 `lib/client.js` 以 `window.__ModuleLoader__.load({ id, factory, meta })` 注册；`meta.stylesheets` 携带两份构建期生成的样式（`reader-theme.css`：`src/markdown-reader-pro.css` 经 `src/reader-css.transform.mjs` 作用域变换；`explorer.css`：`src/explorer.css`），由 DSH Modules/renderer 通道安装与卸载，插件运行时不手插 `<style>`。`engines.dsh: ^0.4.0-rc.1` 与 meta 形态绑定：meta bundle 在旧宿主上会「能加载但无样式」，故由版本门禁拒载。
 
-seed 表再推导（`check-externals.mjs` 头注释有完整步骤）：以 0.3.0-rc.2 安装树为锚（Desktop 为 `resources/app.asar/dsh/node_modules/@deepseek-ai`），在 `@deepseek-ai/dsh-web-frontend/dist/assets/index-*.js` 搜 `staticModules` 字面量表（`@deepseek-ai/dsh-host-frontend-static` 只是宿主侧 SPA dist 服务器，不含 dist 资产），再并入 `@deepseek-ai/dsh-client-ui-react` 的 `provides`（react 族 + `@tanstack/react-virtual`）与三个 immediately 动态 ui 包（ui-slots / ui-primitives / ui-dockkit，裸名与 `/client` 同导出）。≤0.2.x 的 npm 全局 `dsh-web-frontend/dist` 路径仅为历史参考。
+seed 表再推导（`check-externals.mjs` 头注释有完整步骤）：以 0.4.0-rc.1 安装树为锚（Desktop 为 `resources/app.asar/dsh/node_modules/@deepseek-ai`），在 `@deepseek-ai/dsh-web-frontend/dist/assets/index-*.js` 搜 `staticModules` 字面量表（`@deepseek-ai/dsh-host-frontend-static` 只是宿主侧 SPA dist 服务器，不含 dist 资产），再并入 `@deepseek-ai/dsh-client-ui-react` 的 `provides`（react 族 + `@tanstack/react-virtual`）与三个 immediately 动态 ui 包（ui-slots / ui-primitives / ui-dockkit，裸名与 `/client` 同导出）。≤0.2.x 的 npm 全局 `dsh-web-frontend/dist` 路径仅为历史参考。
 
 ## 架构
 
 | 模块 | 内容 |
 |---|---|
-| 宿主 `lib/index.js` | `/api/dsh-v-explorer/*` 保留路由（open / open-browser / snapshot / bookmarks / events）+ `agent/pre-step` 摘录捕获；路径安全：词法 + realpath 双重包含校验，越界一律 403 |
-| 客户端 `src/` | 官方侧栏 tab 接管（files / bookmarks）+ 变更流枢纽 + 引用摘录 + 预览渲染器；按职责拆分为独立模块 |
+| 宿主 `lib/index.js` | `/api/dsh-v-explorer/*` 保留路由（launch / snapshot / bookmarks / events）+ `agent/pre-step` 摘录捕获；路径安全：词法 + realpath 双重包含校验，越界一律 403 |
+| 客户端 `src/` | 官方共享菜单贡献（file / directory 两类目标，`context-menu-actions.mjs` + `menu-icons.jsx`）+ bookmarks 页型 + 书签专用变更流枢纽 + 引用摘录 + 预览渲染器；files 页型完全让位官方 |
 | 3D 预览 `src/model-*.mjs`·`model-preview.jsx` | three.js 集成层（视口/灯光/网格/自适应取景/解析分派/外部依赖/卸载 dispose）+ 纯逻辑（扩展名、上限决策、地址与相对路径安全、GLB 压缩探测）+ tab 级视图态总线（渲染器体 ↔ 工具栏）；three 打包进 bundle（**非** external，`check-externals` R4 守护） |
 | 会话内入口 `src/model-preview-chat.*` | `conversation.chat.turnTail` 模型条 + `deliverables.file.actions` 卡片动作；纯逻辑（交付坐标反查/路径归一化去重/上限折叠/正文路径提取）与渲染分离，node 可测 |
-| `check-externals.mjs` | 构建期 externals 漂移检查：bundle 的全部裸 require 必须命中平台模块表（seed word 或已声明，表基线 0.3.0-rc.2，再推导法见头注释），`dsh.client` 声明不得悬空；R4 额外要求本包把 three 内联并带运行期标记 |
+| `check-externals.mjs` | 构建期 externals 漂移检查：bundle 的全部裸 require 必须命中平台模块表（seed word 或已声明，表基线 0.4.0-rc.1，再推导法见头注释），`dsh.client` 声明不得悬空；R4 额外要求本包把 three 内联并带运行期标记 |
 | `build.mjs` | esbuild 打包成 factory 形式；bundle `meta.stylesheets` 携带两份构建期生成的样式（reader 主题 + explorer 页型体）；react 等 seed 依赖 external |
 
 ## 3D 预览
@@ -81,7 +81,8 @@ seed 表再推导（`check-externals.mjs` 头注释有完整步骤）：以 0.3.
 
 ## 安全
 
-- 保留路由与摘录读取限定会话 cwd 内：词法 + realpath 双重校验，逃逸 403；10MB 上限 + 二进制检测
+- 保留路由（launch / snapshot / bookmarks / events）与摘录读取限定会话 cwd 内：词法 + realpath 双重校验，逃逸 403；10MB 上限 + 二进制检测
+- 打开类动作经官方 `desktopFiles`：路径由 Host 文件系统映射校验，原生定位/关联打开由官方适配器执行；插件不再自建资源管理器或浏览器打开命令
 - 数据目录 `.dsh-v-explorer/` 经项目 `.git/info/exclude` 对 git 完全隐身（幂等、失败静默、零工作区改动）
 - SSE 只广播书签变更事件，不携带文件路径等会话信息
 
@@ -100,6 +101,11 @@ node tests/check-externals-smoke.mjs # externals 检查器自验证
 node tests/auto-open-smoke.mjs       # 侧栏自动展开冒烟
 node tests/workspace-path-smoke.mjs  # 会话资源地址/路径工具冒烟
 node tests/renderer-logic-smoke.mjs  # 预览渲染器逻辑冒烟
+node tests/context-menu-actions-smoke.mjs # 共享菜单贡献：目标解析/条目过滤/文件夹 mention/toggle 翻转/降级
+node tests/input-facade-smoke.mjs    # composer facade 形态与文件夹 mention 序列化
+node tests/changes-hub-smoke.mjs     # 书签变更流聚合（根流 + 展开目录流）
+node tests/changes-sync-smoke.mjs    # 变更流去抖 / absent 摘除编排
+node tests/overlay-placement-smoke.mjs # 会话框选菜单视口内定位
 node tests/css-transform-smoke.mjs   # 主题作用域变换冒烟
 node tests/model-preview-smoke.mjs   # 3D 预览纯逻辑（常量/地址/路径安全/上限/分窗读取/GLB 压缩/视图态）
 node tests/model-preview-chat-smoke.mjs # 会话内模型入口纯逻辑（守卫/过滤/归一化去重/上限折叠/坐标反查/深链降级）

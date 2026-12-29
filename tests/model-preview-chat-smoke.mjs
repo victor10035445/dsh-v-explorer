@@ -189,11 +189,11 @@ same(modelPathsInText(undefined), [], "非字符串正文");
   const calls = [];
   const ok = openModelPreviewAddress({ openResource: (address) => calls.push(address) }, "s1", "C:/ws", "C:/ws/out/hero.glb");
   eq(ok.ok, true, "openResource 成功");
-  eq(calls[0], "dsh-resource://file/session/s1/out/hero.glb", "cwd 内绝对路径转会话相对地址");
+  eq(calls[0], "dsh-resource://file/session/s1/C:/ws/out/hero.glb", "cwd 内绝对路径保留绝对地址（0.4.0-rc.1）");
   eq(ok.address, calls[0], "返回地址与调用一致");
 
   openModelPreviewAddress({ openResource: (address) => calls.push(address) }, "s1", "C:/ws", "out/hero.glb");
-  eq(calls[1], "dsh-resource://file/session/s1/out/hero.glb", "相对路径同样落到会话地址");
+  eq(calls[1], "dsh-resource://file/session/s1/C:/ws/out/hero.glb", "相对路径经 cwd 解析后落到绝对会话地址");
 
   const unavailable = openModelPreviewAddress(undefined, "s1", "C:/ws", "a.glb");
   eq(unavailable.reason, "unavailable", "face 缺失 → 回退标记");
