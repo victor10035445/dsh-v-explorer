@@ -57,6 +57,7 @@ import { createMenuActions, installContextMenuActions } from "./context-menu-act
 import { menuIcons } from "./menu-icons.jsx";
 import { installAutoOpen } from "./auto-open.mjs";
 import { installRightbarDefaultWidth } from "./rightbar-width.mjs";
+import { installImagePathCompat } from "./image-path-compat.jsx";
 import { RefChipBar } from "./chips.jsx";
 import { bookmarksTabDefinition, BookmarksTabBody, BOOKMARKS_TAB_ID, GuideBookmarkGlyph } from "./bookmarks-tab.jsx";
 import { readerMarkdownDefinition, ReaderMarkdownBody, READER_MARKDOWN_ID } from "./reader-markdown.jsx";
@@ -254,6 +255,12 @@ export function apply(ctx) {
 
   /* 会话窗口框选 → 引用（保留项；预览框选入口已随浮窗退役）。 */
   installConversationSelection(ctx, ctxRef, t);
+
+  /* 会话图片路径兼容（markdown-image-win-path-compat）：document 级观察器，
+     仅浏览器环境注册；随 ctx.effect 清理入口断开并摘除本层节点标记。 */
+  if (typeof document !== "undefined") {
+    ctx.effect(() => installImagePathCompat(), "dsh-v-explorer: chat image path compat");
+  }
 
   /* 书签多标签页同步（/events 上的 bookmarks-changed）。 */
   installBookmarksEvents(ctx);

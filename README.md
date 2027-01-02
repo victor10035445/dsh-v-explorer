@@ -14,6 +14,7 @@ DeepSeek Harness Web 的**官方右侧栏扩展插件**：files 页型让位官�
 - **预览渲染器**：Markdown Reader Pro 主题与 JSON 美化，供官方预览渲染
 - **3D 模型预览渲染器**：`.glb` `.gltf` `.obj` `.stl` `.ply` 在文件栏/书签点击即以交互 3D 视图打开（three.js，`loading:'renderer'` 自管加载）；轨道交互（旋转/缩放/平移）+ 预览工具栏（重置视角 / 自动环绕 / 线框 / 网格地面）；打开即有相机绕模型慢速环绕（60 秒/圈，时间基与刷新率无关，拖动时暂停、松手继续，工具栏可随时关闭）；分窗读取带进度、tab 关闭即取消，默认 200MB 上限可在超限提示里一键提高（本机 localStorage）；`.gltf` 外部 `.bin`/贴图按相对路径经 Host 解析并声明为资源依赖，缺贴图降级为灰模并注明，缺缓冲进统一错误态；DRACO / meshopt / KTX2 压缩模型给明确不支持提示；`glb/stl/ply` 不提供纯文本回退，`gltf/obj` 可经「查看方式」切回官方文本渲染器；tab 关闭即释放 renderer/geometry/material/texture
 - **会话内模型快捷入口**：本轮出现模型文件时，Turn 尾部自动多一条模型条（模型图标 + 文件名 + 「3D 预览」，最多 8 条，超出折叠为「+N」）；官方交付卡片上的模型文件多一个「3D 预览」动作；点击统一经官方 `sidebarRight.openResource` 直达 3D 预览页。模型来源 = 本轮 write/edit 产出 + `present` 交付 + closing 消息里写出的模型路径（防御性读取，路径存在性由预览页错误态承接）；非模型文件零注入；`sidebarRight` face 缺失或打开抛错时回退复制文件路径 + 轻量提示
+- **会话图片路径兼容**：会话流 Markdown 内嵌图片若在 Windows 上出现「斜杠+盘符」杂交路径（如 `/C:/project/...`），插件在图片挂载时把 `api/file` 的 `path` 参数归一化为 `C:/project/...` 并重载；保留 `load` 等其余查询参数、丢弃 `v`（由宿主 302 补当前版本号），远端协议图、正常盘符、相对路径、POSIX 与 UNC 路径一律零改动；已改写节点幂等跳过，随插件生命周期断开并清理标记
 
 ## 安装
 
@@ -53,6 +54,7 @@ seed 表再推导（`check-externals.mjs` 头注释有完整步骤）：以 0.4.
 | 客户端 `src/` | 官方共享菜单贡献（file / directory 两类目标，`context-menu-actions.mjs` + `menu-icons.jsx`）+ bookmarks 页型 + 书签专用变更流枢纽 + 引用摘录 + 预览渲染器；files 页型完全让位官方 |
 | 3D 预览 `src/model-*.mjs`·`model-preview.jsx` | three.js 集成层（视口/灯光/网格/自适应取景/解析分派/外部依赖/卸载 dispose）+ 纯逻辑（扩展名、上限决策、地址与相对路径安全、GLB 压缩探测）+ tab 级视图态总线（渲染器体 ↔ 工具栏）；three 打包进 bundle（**非** external，`check-externals` R4 守护） |
 | 会话内入口 `src/model-preview-chat.*` | `conversation.chat.turnTail` 模型条 + `deliverables.file.actions` 卡片动作；纯逻辑（交付坐标反查/路径归一化去重/上限折叠/正文路径提取）与渲染分离，node 可测 |
+| 会话图片路径兼容 `src/image-path-compat.*` | `api/file` 媒体 URL 的「斜杠+盘符」归一化（纯逻辑 node 可测）+ document 级 MutationObserver/rAF 注入（挂载改写、幂等标记、生命周期清理） |
 | `check-externals.mjs` | 构建期 externals 漂移检查：bundle 的全部裸 require 必须命中平台模块表（seed word 或已声明，表基线 0.4.0-rc.1，再推导法见头注释），`dsh.client` 声明不得悬空；R4 额外要求本包把 three 内联并带运行期标记 |
 | `build.mjs` | esbuild 打包成 factory 形式；bundle `meta.stylesheets` 携带两份构建期生成的样式（reader 主题 + explorer 页型体）；react 等 seed 依赖 external |
 
@@ -109,6 +111,7 @@ node tests/overlay-placement-smoke.mjs # 会话框选菜单视口内定位
 node tests/css-transform-smoke.mjs   # 主题作用域变换冒烟
 node tests/model-preview-smoke.mjs   # 3D 预览纯逻辑（常量/地址/路径安全/上限/分窗读取/GLB 压缩/视图态）
 node tests/model-preview-chat-smoke.mjs # 会话内模型入口纯逻辑（守卫/过滤/归一化去重/上限折叠/坐标反查/深链降级）
+node tests/image-path-compat-smoke.mjs # 会话图片路径兼容纯逻辑（实测形态/load 保留/v 丢弃/排除形态/幂等）
 node tests/model-parse-smoke.mjs     # 3D 解析冒烟（glb/gltf+bin/obj/stl/ply/DRACO/损坏/空场景）
 node tests/client-apply-smoke.mjs    # 打包 bundle 的装配路径冒烟（渲染器/槽位/工具栏/降级）
 node tests/host-smoke.cjs            # 宿主端路由 + 摘录捕获 + SSE 冒烟
